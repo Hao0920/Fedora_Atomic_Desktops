@@ -1,15 +1,26 @@
-name: build Sway
-on: workflow_dispatch
+name: build-sway
+
+on:
+  workflow_dispatch:
+
 permissions:
   contents: read
   packages: write
+
+env:
+  D: Sway
+  VS: none 580 620
+
 jobs:
   build:
     runs-on: ubuntu-24.04
-    env:
-      D: Sway
-      VS: none 580 620
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - run: sudo rm -rf /opt/hostedtoolcache /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
-      - run: for v in $VS; do V="$v" bash ci/build.sh; done
+      - uses: actions/checkout@v5
+      - name: Free disk space
+        run: sudo rm -rf /opt/hostedtoolcache /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+      - name: Build and push
+        run: |
+          for v in $VS; do
+            V="$v" bash ci/build.sh
+          done
