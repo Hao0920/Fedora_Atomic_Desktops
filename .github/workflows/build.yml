@@ -6,7 +6,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 300
     permissions:
       contents: read
       packages: write
@@ -30,11 +30,19 @@ jobs:
       - name: Build
         run: |
           set -eu
-          echo "image: $IMG"
-          podman build -t "$IMG:latest" .
+          for f in Containerfile.*; do
+            d="${f#Containerfile.}"
+            echo "== $d"
+            podman build -t "$IMG:$d" -f "$f" .
+          done
 
       - name: Push
         run: |
           set -eu
           printf '%s' "$TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for f in Containerfile.*; do
+            d="${f#Containerfile.}"
+            podman push "$IMG:$d"
+          done
+          podman tag "$IMG:kde" "$IMG:latest"
           podman push "$IMG:latest"
