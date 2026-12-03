@@ -23,6 +23,6 @@ printf '%s' "$TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
 podman build --build-arg "ENVIRONMENT=$ENVGRP" -t "$IMG:latest" -f Containerfile .
 podman push "$IMG:latest"
-podman push "$IMG:$(date -u +%Y%m%d)-$GITHUB_RUN_NUMBER"
+podman push "$IMG:latest" "docker://$IMG:$(TZ=Asia/Shanghai date +%Y%m%d)-$GITHUB_RUN_NUMBER"
 
 podman images
