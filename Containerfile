@@ -27,6 +27,7 @@ RUN dnf5 -y install \
 
 # 显卡：rpmfusion 在 F45 只发源码（akmod），构建期现场编译
 RUN set -eux; \
+    trap 'rc=$?; echo "== FAILED rc=$rc =="; rpm --eval "%{?_without_kmod_nvidia_detect}" || true; ls -l /var/cache/akmods 2>/dev/null || true; tail -n 200 /var/cache/akmods/*/*.log 2>/dev/null || true' EXIT; \
     case "$DRIVER" in \
       none) echo "no nvidia driver requested"; exit 0 ;; \
       580)  drvpkgs="akmod-nvidia-580xx xorg-x11-drv-nvidia-580xx xorg-x11-drv-nvidia-580xx-cuda" ;; \
@@ -38,19 +39,20 @@ RUN set -eux; \
     dnf5 -y install akmods kmodtool "kernel-devel-$kver"; \
     getent passwd akmods >/dev/null || systemd-sysusers /usr/lib/sysusers.d/akmods.conf; \
     if [ "$DRIVER" = 580 ]; then \
-        install -d -o akmods -g akmods /var/cache/akmods; \
-        printf '%%_without_kmod_nvidia_detect 1\n' > /var/cache/akmods/.rpmmacros; \
-        chown akmods:akmods /var/cache/akmods/.rpmmacros; \
-        cp /var/cache/akmods/.rpmmacros /root/.rpmmacros; \
+        install -d /usr/lib/rpm/macros.d; \
+        echo '%_without_kmod_nvidia_detect 1' > /usr/lib/rpm/macros.d/macros.nvidia-closed; \
+        test "$(rpm --eval '%{?_without_kmod_nvidia_detect}')" = 1; \
     fi; \
-    printf 'nvidia_drm\nnvidia_uvm\n' > /usr/lib/modules-load.d/nvidia.conf; \
+    install -d /usr/lib/modules-load.d; \
+    echo nvidia_drm > /usr/lib/modules-load.d/nvidia.conf; \
+    echo nvidia_uvm >> /usr/lib/modules-load.d/nvidia.conf; \
     install -d -o akmods -g akmods /run/akmods; \
     dnf5 -y install $drvpkgs; \
     if ! akmods --force --kernels "$kver"; then \
         cat /var/cache/akmods/*/.last.log /var/cache/akmods/*/*.log 2>/dev/null | tail -200; \
         exit 1; \
     fi; \
-    if grep -rq "Using nvidia-open" /var/cache/akmods; then \
+    if [ "$DRIVER" = 580 ] && grep -rq "Using nvidia-open" /var/cache/akmods; then \
         echo "580 编成了 open 模块，Pascal 没有 GSP，装不上" >&2; \
         tail -40 /var/cache/akmods/*/*.log 2>/dev/null || true; \
         exit 1; \
@@ -58,7 +60,7 @@ RUN set -eux; \
     find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' | sort; \
     test -n "$(find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' -print -quit)"; \
     dnf5 -y remove akmods kmodtool kernel-devel-matched "kernel-devel-$kver" gcc make rpm-build; \
-    rm -rf /run/akmods /var/cache/akmods /root/.rpmmacros; \
+    rm -rf /run/akmods /var/cache/akmods /usr/lib/rpm/macros.d/macros.nvidia-closed; \
     dnf5 -y clean all
 
 # 桌面环境，由 --build-arg ENVIRONMENT 指定
