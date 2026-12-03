@@ -3,6 +3,12 @@ FROM quay.io/fedora/fedora-bootc:45
 # 装哪套桌面由构建参数决定，五个镜像共用这一份
 ARG ENVIRONMENT=@kde-desktop-environment
 
+# 显卡变体：none / 580（GTX 1080 及更老）/ 620（GTX 16xx、RTX）
+ARG DRIVER=none
+
+# /usr/lib 下的覆盖文件（nouveau 屏蔽等）
+COPY system_files/ /
+
 # /opt 指向 /var/opt，否则开机后往 /opt 写东西会失败（/ 是只读的）
 RUN rmdir /opt && ln -s -T /var/opt /opt
 
@@ -17,6 +23,29 @@ RUN dnf5 -y install dnf5-plugins && \
 RUN dnf5 -y install \
       https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-45.noarch.rpm \
       https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-45.noarch.rpm && \
+    dnf5 -y clean all
+
+# 显卡：rpmfusion 在 F45 只发源码（akmod），构建期现场编译
+RUN set -eux; \
+    case "$DRIVER" in \
+      none) echo "no nvidia driver requested"; exit 0 ;; \
+      580)  drvpkgs="akmod-nvidia-580xx xorg-x11-drv-nvidia-580xx xorg-x11-drv-nvidia-580xx-cuda" ;; \
+      620)  drvpkgs="akmod-nvidia xorg-x11-drv-nvidia xorg-x11-drv-nvidia-cuda" ;; \
+      *)    echo "unknown DRIVER: $DRIVER" >&2; exit 1 ;; \
+    esac; \
+    kver="$(rpm -q kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -V | tail -1)"; \
+    echo "kernel: $kver"; \
+    dnf5 -y install akmods kmodtool "kernel-devel-$kver"; \
+    getent passwd akmods >/dev/null || systemd-sysusers /usr/lib/sysusers.d/akmods.conf; \
+    install -d -o akmods -g akmods /run/akmods; \
+    dnf5 -y install $drvpkgs; \
+    if ! akmods --force --kernels "$kver"; then \
+        cat /var/cache/akmods/*/.last.log /var/cache/akmods/*/*.log 2>/dev/null | tail -200; \
+        exit 1; \
+    fi; \
+    ls -l "/usr/lib/modules/$kver/extra/nvidia"; \
+    dnf5 -y remove akmods kmodtool kernel-devel-matched "kernel-devel-$kver" gcc make rpm-build; \
+    rm -rf /run/akmods /var/cache/akmods; \
     dnf5 -y clean all
 
 # 桌面环境，由 --build-arg ENVIRONMENT 指定
