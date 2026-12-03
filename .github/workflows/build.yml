@@ -15,8 +15,9 @@ jobs:
 
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /opt/hostedtoolcache /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
           sudo apt-get clean
+          df -h /
 
       - name: Resolve image and token
         run: |
@@ -27,22 +28,29 @@ jobs:
           CRED=$(printf '%s' "$B64" | base64 -d)
           echo "TOKEN=${CRED#*:}" >> "$GITHUB_ENV"
 
-      - name: Build
+      - name: Build and push
         run: |
-          set -eu
-          for f in Containerfile.*; do
-            d="${f#Containerfile.}"
-            echo "== $d"
-            podman build -t "$IMG:$d" -f "$f" .
-          done
-
-      - name: Push
-        run: |
-          set -eu
+          set -u
+          fail=0
           printf '%s' "$TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for f in Containerfile.*; do
             d="${f#Containerfile.}"
-            podman push "$IMG:$d"
+            echo "::group::$d"
+            if podman build -t "$IMG:$d" -f "$f" . && podman push "$IMG:$d"; then
+              echo "pushed $d"
+              if [ "$d" = "KDE" ]; then
+                podman tag "$IMG:$d" "$IMG:latest"
+                podman push "$IMG:latest"
+                echo "pushed latest -> KDE"
+              fi
+            else
+              echo "::error::$d failed"
+              fail=1
+            fi
+            echo "::endgroup::"
+            df -h / | tail -1
           done
-          podman tag "$IMG:KDE" "$IMG:latest"
-          podman push "$IMG:latest"
+          exit "$fail"
+
+      - name: Summary
+        run: podman images
