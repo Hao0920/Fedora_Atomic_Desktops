@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -eu
+set -euo pipefail
 
 # 桌面名 → comps 组名。GNOME 不叫 gnome-desktop-environment，所以这里传的是组名
 case "${D:?D is not set}" in
@@ -29,7 +29,14 @@ CRED="$(printf '%s' "${AUTH##*basic }" | base64 -d)"
 TOKEN="${CRED#x-access-token:}"
 printf '%s' "$TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
-podman build --build-arg "ENVIRONMENT=$ENVGRP" --build-arg "DRIVER=$V" -t "$IMG:latest" -f Containerfile .
+# source 标签让 ghcr 把包自动挂到仓库名下，权限和可见性跟着仓库走
+podman build \
+  --build-arg "ENVIRONMENT=$ENVGRP" \
+  --build-arg "DRIVER=$V" \
+  --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+  --label "org.opencontainers.image.title=fedora-atomic-desktops-$NAME$SUFFIX" \
+  -t "$IMG:latest" -f Containerfile .
+
 podman push "$IMG:latest"
 podman push "$IMG:latest" "docker://$IMG:$(TZ=Asia/Shanghai date +%Y%m%d)-$GITHUB_RUN_NUMBER"
 
