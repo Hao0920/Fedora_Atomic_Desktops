@@ -17,6 +17,15 @@ RUN dnf5 -y install \
 # KDE Plasma 桌面环境
 RUN dnf5 -y install @kde-desktop-environment
 
+# 显示管理器都挂在 graphical.target 上，基底默认落在 multi-user
+RUN systemctl set-default graphical.target
+
+# 这个 timer 一有新镜像就自动应用并重启，不可逆系统上不该由它决定时机
+RUN systemctl mask bootc-fetch-apply-updates.timer
+
+# 清掉包缓存，否则全被打进镜像层
+RUN dnf5 -y clean all
+
 # 镜像里不能带固定 machine-id
 RUN truncate -s 0 /etc/machine-id || rm -f /etc/machine-id
 
