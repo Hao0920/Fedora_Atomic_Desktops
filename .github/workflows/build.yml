@@ -44,5 +44,5 @@ jobs:
             d="${f#Containerfile.}"
             podman push "$IMG:$d"
           done
-          podman tag "$IMG:kde" "$IMG:latest"
+          podman tag "$IMG:KDE" "$IMG:latest"
           podman push "$IMG:latest"
