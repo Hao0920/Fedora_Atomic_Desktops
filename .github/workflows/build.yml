@@ -1,8 +1,6 @@
 name: build
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -23,7 +21,7 @@ jobs:
       - name: Resolve image and token
         run: |
           set -eu
-          IMG="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          IMG="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]_' '[:lower:]-')"
           echo "IMG=$IMG" >> "$GITHUB_ENV"
           B64=$(git config --get http.https://github.com/.extraheader | sed 's/^.*[Bb]asic //')
           CRED=$(printf '%s' "$B64" | base64 -d)
@@ -32,6 +30,7 @@ jobs:
       - name: Build
         run: |
           set -eu
+          echo "image: $IMG"
           podman build -t "$IMG:latest" .
 
       - name: Push
