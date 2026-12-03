@@ -11,9 +11,17 @@ case "${D:?D is not set}" in
   *) echo "unknown desktop: $D" >&2; exit 1 ;;
 esac
 
+# 驱动变体：none=核显/AMD/Intel，580=GTX 1080 及更老，620=GTX 16xx/RTX
+case "${V:?V is not set}" in
+  none) SUFFIX="" ;;
+  580)  SUFFIX="-nvidia-580" ;;
+  620)  SUFFIX="-nvidia-620" ;;
+  *) echo "unknown driver variant: $V" >&2; exit 1 ;;
+esac
+
 NAME="$(echo "$D" | tr 'A-Z' 'a-z')"
 OWNER="$(echo "${GITHUB_REPOSITORY%%/*}" | tr 'A-Z' 'a-z')"
-IMG="ghcr.io/$OWNER/fedora-atomic-desktops-$NAME"
+IMG="ghcr.io/$OWNER/fedora-atomic-desktops-$NAME$SUFFIX"
 
 # actions/checkout 把 token 写进了本仓库的 git 配置，从那里取，避免在 YAML 里出现表达式
 AUTH="$(git config --get http.https://github.com/.extraheader)"
@@ -21,7 +29,7 @@ CRED="$(printf '%s' "${AUTH##*basic }" | base64 -d)"
 TOKEN="${CRED#x-access-token:}"
 printf '%s' "$TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
-podman build --build-arg "ENVIRONMENT=$ENVGRP" -t "$IMG:latest" -f Containerfile .
+podman build --build-arg "ENVIRONMENT=$ENVGRP" --build-arg "DRIVER=$V" -t "$IMG:latest" -f Containerfile .
 podman push "$IMG:latest"
 podman push "$IMG:latest" "docker://$IMG:$(TZ=Asia/Shanghai date +%Y%m%d)-$GITHUB_RUN_NUMBER"
 
