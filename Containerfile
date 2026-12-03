@@ -27,9 +27,9 @@ RUN dnf5 -y install \
 
 # 显卡：rpmfusion 在 F45 只发源码（akmod），构建期现场编译
 RUN set -eux; \
-    trap 'rc=$?; echo "== FAILED rc=$rc =="; rpm --eval "%{?_without_kmod_nvidia_detect}" || true; ls -l /var/cache/akmods 2>/dev/null || true; tail -n 200 /var/cache/akmods/*/*.log 2>/dev/null || true' EXIT; \
+    trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "== FAILED rc=$rc =="; rpm --eval "%{?_without_kmod_nvidia_detect}" || true; tail -n 200 /var/cache/akmods/*/*.log 2>/dev/null || true; }' EXIT; \
     case "$DRIVER" in \
-      none) echo "no nvidia driver requested"; exit 0 ;; \
+      none) rm -f /usr/lib/modprobe.d/99-nvidia.conf; echo "no nvidia driver requested"; exit 0 ;; \
       580)  drvpkgs="akmod-nvidia-580xx xorg-x11-drv-nvidia-580xx xorg-x11-drv-nvidia-580xx-cuda" ;; \
       620)  drvpkgs="akmod-nvidia xorg-x11-drv-nvidia xorg-x11-drv-nvidia-cuda" ;; \
       *)    echo "unknown DRIVER: $DRIVER" >&2; exit 1 ;; \
@@ -64,7 +64,18 @@ RUN set -eux; \
     dnf5 -y clean all
 
 # 桌面环境，由 --build-arg ENVIRONMENT 指定
-RUN dnf5 -y install "$ENVIRONMENT" && \
+# 砍掉环境组自带的开发/办公之外的包袱：blender、切片软件、KDE 教育软件等
+# 删包和装包必须在同一个 RUN，否则文件已经落在上一层，下载体积一分不省
+RUN set -eux; \
+    dnf5 -y install "$ENVIRONMENT"; \
+    bloat="blender prusa-slicer meshlab slic3r openscad openscad-MCAD admesh printrun cura kstars klettres kalzium kgeography kiten parley step kig khangman ktouch kanagram kmplot kbruch kturtle cantor kwordquiz rocs blinken kalgebra marble"; \
+    hit=""; \
+    for p in $bloat; do rpm -q "$p" >/dev/null 2>&1 && hit="$hit $p"; done; \
+    test -z "$hit" || dnf5 -y remove $hit; \
+    if [ "$DRIVER" != none ]; then \
+        rpm -q nvidia-gpu-firmware >/dev/null 2>&1 && dnf5 -y remove nvidia-gpu-firmware; \
+        rm -f /usr/share/vulkan/icd.d/nouveau_icd.*.json; \
+    fi; \
     dnf5 -y clean all
 
 # 显示管理器都挂在 graphical.target 上，基底默认落在 multi-user
