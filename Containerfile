@@ -43,7 +43,8 @@ RUN set -eux; \
         cat /var/cache/akmods/*/.last.log /var/cache/akmods/*/*.log 2>/dev/null | tail -200; \
         exit 1; \
     fi; \
-    ls -l "/usr/lib/modules/$kver/extra/nvidia"; \
+    find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' | sort; \
+    test -n "$(find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' -print -quit)"; \
     dnf5 -y remove akmods kmodtool kernel-devel-matched "kernel-devel-$kver" gcc make rpm-build; \
     rm -rf /run/akmods /var/cache/akmods; \
     dnf5 -y clean all
