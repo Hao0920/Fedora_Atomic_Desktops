@@ -37,16 +37,28 @@ RUN set -eux; \
     echo "kernel: $kver"; \
     dnf5 -y install akmods kmodtool "kernel-devel-$kver"; \
     getent passwd akmods >/dev/null || systemd-sysusers /usr/lib/sysusers.d/akmods.conf; \
+    if [ "$DRIVER" = 580 ]; then \
+        install -d -o akmods -g akmods /var/cache/akmods; \
+        printf '%%_without_kmod_nvidia_detect 1\n' > /var/cache/akmods/.rpmmacros; \
+        chown akmods:akmods /var/cache/akmods/.rpmmacros; \
+        cp /var/cache/akmods/.rpmmacros /root/.rpmmacros; \
+    fi; \
+    printf 'nvidia_drm\nnvidia_uvm\n' > /usr/lib/modules-load.d/nvidia.conf; \
     install -d -o akmods -g akmods /run/akmods; \
     dnf5 -y install $drvpkgs; \
     if ! akmods --force --kernels "$kver"; then \
         cat /var/cache/akmods/*/.last.log /var/cache/akmods/*/*.log 2>/dev/null | tail -200; \
         exit 1; \
     fi; \
+    if grep -rq "Using nvidia-open" /var/cache/akmods; then \
+        echo "580 编成了 open 模块，Pascal 没有 GSP，装不上" >&2; \
+        tail -40 /var/cache/akmods/*/*.log 2>/dev/null || true; \
+        exit 1; \
+    fi; \
     find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' | sort; \
     test -n "$(find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' -print -quit)"; \
     dnf5 -y remove akmods kmodtool kernel-devel-matched "kernel-devel-$kver" gcc make rpm-build; \
-    rm -rf /run/akmods /var/cache/akmods; \
+    rm -rf /run/akmods /var/cache/akmods /root/.rpmmacros; \
     dnf5 -y clean all
 
 # 桌面环境，由 --build-arg ENVIRONMENT 指定
