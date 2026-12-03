@@ -8,6 +8,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       D: Budgie
+      VS: none 580 620
     steps:
       - uses: actions/checkout@v4
       - run: sudo rm -rf /opt/hostedtoolcache /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
