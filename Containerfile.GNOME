@@ -14,8 +14,8 @@ RUN dnf5 -y install \
       https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-45.noarch.rpm \
       https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-45.noarch.rpm
 
-# KDE 桌面环境
-RUN dnf5 -y install @kde-desktop-environment
+# GNOME 桌面环境
+RUN dnf5 -y install @workstation-product-environment
 
 # 镜像里不能带固定 machine-id
 RUN truncate -s 0 /etc/machine-id || rm -f /etc/machine-id
