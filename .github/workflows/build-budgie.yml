@@ -12,4 +12,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo rm -rf /opt/hostedtoolcache /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
-      - run: bash ci/build.sh
+      - run: for v in $VS; do V="$v" bash ci/build.sh; done
