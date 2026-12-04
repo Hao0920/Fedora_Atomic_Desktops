@@ -39,8 +39,8 @@ RUN set -eux; \
 # （它们挂在 hardware-support 组里），所以删除必须放在装桌面之后
 RUN set -eux; \
     if compgen -G "/usr/lib/modules/*/extra/nvidia*" >/dev/null; then \
-        rpm -q nvidia-gpu-firmware >/dev/null 2>&1 && dnf5 -y remove nvidia-gpu-firmware; \
         rpm -q nvidia-gpu-firmware >/dev/null 2>&1 && dnf5 -y remove --no-autoremove nvidia-gpu-firmware; \
+        rm -f /usr/share/vulkan/icd.d/nouveau_icd.*.json; \
         dnf5 -y clean all; \
     fi
 
