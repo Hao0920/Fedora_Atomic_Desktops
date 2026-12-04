@@ -2,6 +2,12 @@ name: build-sway
 
 on:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: "构建哪个驱动变体（all = 三个都建）"
+        type: choice
+        options: [all, none, "580", "620"]
+        default: all
 
 permissions:
   contents: read
@@ -14,6 +20,7 @@ concurrency:
 
 jobs:
   none:
+    if: inputs.variant == 'all' || inputs.variant == 'none'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -27,6 +34,7 @@ jobs:
         run: bash ci/build.sh
 
   nvidia-580:
+    if: inputs.variant == 'all' || inputs.variant == '580'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -40,6 +48,7 @@ jobs:
         run: bash ci/build.sh
 
   nvidia-620:
+    if: inputs.variant == 'all' || inputs.variant == '620'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:

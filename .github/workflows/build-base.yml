@@ -2,7 +2,7 @@ name: build-base
 
 on:
   # 暂不启用定时，只留手动触发。
-  # 将来改回 nightly 只需在上面的 on: 下加两行：
+  # 将来改回 nightly 只需在 workflow_dispatch: 下面加两行（与 workflow_dispatch 同级）：
   #   schedule:
   #     - cron: '17 16 * * *'      # UTC 16:17 = 北京 00:17，避开整点
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
   packages: write
-  actions: write          # 用于在最后一步触发五个桌面 workflow
+  actions: write          # 用于触发五个桌面 workflow
 
 # 同一时间只留一个 base 构建在跑：连点多次只保留“运行中 + 最新一次待跑”
 concurrency:
@@ -42,11 +42,28 @@ jobs:
       - name: Build and push
         run: bash ci/build-base.sh
 
-  # 两个 base 都成功才走这一步：跳过桌面构建，比产出半新半旧的镜像更安全
-  trigger-desktop:
-    needs: [nvidia-580, nvidia-620]
+  # 三个触发 job 各自只负责一个变体，互不阻塞：
+  # 580 的 akmod 编译失败只让 580 那 5 个桌面镜像跳过这轮，
+  # 不带驱动的 5 个（trigger-none 不等任何 base）和 620 的照常更新。
+  trigger-none:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - name: Dispatch desktop builds
-        run: bash ci/dispatch.sh
+      - name: Dispatch desktop builds (none)
+        run: bash ci/dispatch.sh none
+
+  trigger-580:
+    needs: [nvidia-580]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Dispatch desktop builds (580)
+        run: bash ci/dispatch.sh 580
+
+  trigger-620:
+    needs: [nvidia-620]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Dispatch desktop builds (620)
+        run: bash ci/dispatch.sh 620

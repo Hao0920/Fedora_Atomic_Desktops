@@ -1,0 +1,26 @@
+name: prune
+
+on:
+  # 暂不启用定时；将来 nightly 稳了，再在 workflow_dispatch: 下面加两行（与它同级）：
+  #   schedule:
+  #     - cron: '27 18 * * *'      # UTC 18:27 = 北京 02:27，等当晚构建全部结束再清
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write          # 删除包版本需要
+
+concurrency:
+  group: prune
+  cancel-in-progress: false
+
+jobs:
+  ghcr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Prune old tags
+        env:
+          KEEP_VERSIONS: 8
+        run: bash ci/prune.sh
