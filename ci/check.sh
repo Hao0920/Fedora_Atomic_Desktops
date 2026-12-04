@@ -110,7 +110,9 @@ grep -q 'base_tag=\$BASE_TAG' ci/dispatch.sh || fail "ci/dispatch.sh 没有把 b
 grep -q 'run-\$GITHUB_RUN_ID-\${GITHUB_RUN_ATTEMPT'     ci/build-base.sh || fail "ci/build-base.sh 的指针 tag 没带 GITHUB_RUN_ATTEMPT（重跑会覆盖上一轮）"
 grep -q 'run-\${GITHUB_RUN_ID:?}-\${GITHUB_RUN_ATTEMPT' ci/dispatch.sh  || fail "ci/dispatch.sh 生成的 base_tag 没带 GITHUB_RUN_ATTEMPT"
 grep -q 'run-\[0-9\]+-\[0-9\]+'                        ci/build.sh     || fail "ci/build.sh 的 tag 形态校验没接受 run-<数字>-<数字>"
-grep -q 'run-\\d+-\\d+'                             ci/prune.sh     || fail "ci/prune.sh 的清理规则不认 run-<数字>-<数字>（指针 tag 会堆积）"
+grep -q 'run-\\d+(?:-\\d+)?'                        ci/prune.sh     || fail "ci/prune.sh 的清理规则不认 run-指针（tag 会堆积）"
+# 清理要宽、消费要严：prune 连旧格式 run-<RUN_ID> 一起收（历史残留能被收掉），
+# build.sh 只认新的 run-<RUN_ID>-<ATTEMPT>（旧格式拉进来就会串批次）。
 # 回退必须留痕：拉不到指定 base 时不许静默推 latest
 grep -q 'BASE_UNVERIFIED' ci/build.sh || fail "ci/build.sh 回退 latest 后没有标记，会和正常批次混在一起"
 

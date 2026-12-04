@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # 清理 ghcr 上的旧 dated tag：每个包只保留最近 KEEP_VERSIONS 个版本，带 latest 的永远留着。
-# 只删"全部 tag 都长成 CI 形态（日期-run 或 run-数字）"的版本，遇到别的 tag（latest、手工打的）一律跳过，
+# 只删"全部 tag 都长成 CI 形态（日期-run 或 run-指针）"的版本，遇到别的 tag（latest、手工打的）一律跳过，
 # 保证这个脚本不会误删人类手动推上去的东西。
 # DRY_RUN=1 只打印清单不动手，第一次跑先用它看一遍。
 KEEP="${KEEP_VERSIONS:-8}"
@@ -38,7 +38,7 @@ dry = os.environ["DRY"] == "1"
 token = os.environ["TOKEN"]
 pkgs = os.environ["PKGS"].split()
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
-DATED = re.compile(r"\d{8}-\d+(?:-\d+)?|run-\d+-\d+")
+DATED = re.compile(r"\d{8}-\d+(?:-\d+)?|run-\d+(?:-\d+)?")
 
 def call(method, path):
     req = urllib.request.Request(
