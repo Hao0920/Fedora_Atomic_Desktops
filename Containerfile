@@ -61,8 +61,4 @@ RUN systemctl mask bootc-fetch-apply-updates.timer
 # 镜像里不能带固定 machine-id
 RUN truncate -s 0 /etc/machine-id || rm -f /etc/machine-id
 
-# 归一化文件时间戳，让相同输入的层内容字节一致，未变的层才能被 registry 去重
-# 社区做法，官方无对应条文；单独用不减体积，只保证"没变的层下次摘要不变"
-RUN find /usr -xdev -type f -exec touch -h -d '2020-01-01 00:00:00' {} +
-
 RUN bootc container lint
