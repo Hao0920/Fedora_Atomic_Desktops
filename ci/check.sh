@@ -119,14 +119,25 @@ for f in .github/workflows/build-*.yml; do
       grep -q '^    - cron:' "$f" || fail "$f 声明了 schedule 但缺 cron"
     fi
     grep -q '^  actions: write' "$f"     || fail "$f 缺 actions: write（无法触发桌面 workflow）"
-    grep -q '^    needs: \[nvidia-580, nvidia-620\]$' "$f" || fail "$f 的 trigger-desktop 未依赖两个 base"
+    # 每个变体各有一个触发 job，且只依赖自己那个 base：一个 base 失败不该拖垮其他变体
+    for v in 580 620; do
+      grep -q "^    needs: \[nvidia-$v\]$" "$f" || fail "$f 缺 needs: [nvidia-$v] 的触发 job"
+      grep -q "bash ci/dispatch.sh $v$"    "$f" || fail "$f 缺 dispatch.sh $v 的触发步骤"
+    done
+    grep -q 'bash ci/dispatch.sh none'     "$f" || fail "$f 缺 dispatch.sh none 的触发步骤"
+    grep -q '^    needs: \[nvidia-580, nvidia-620\]$' "$f" && \
+      fail "$f 还有依赖两个 base 的触发 job（一个失败会连带跳过不带驱动的变体）"
     [ -f ci/dispatch.sh ] || fail "ci/dispatch.sh 缺失"
+    [ -f ci/prune.sh ] || fail "ci/prune.sh 缺失（ghcr 旧 tag 无人清理）"
   else
     got="$(grep -m1 '^ *D:' "$f" | awk '{print tolower($2)}')"
     [ "$base" = "$got" ] || fail "$f 的 D=$got 与文件名 $base 不一致"
     for v in none 580 620; do
       grep -q "^      V: $v$" "$f" || fail "$f 缺 V: $v 的 job"
+      grep -q "if: inputs.variant == 'all' || inputs.variant == '$v'" "$f" || fail "$f 的 V: $v job 没有按 variant 输入做判断"
     done
+    grep -q '^      variant:' "$f"           || fail "$f 缺 workflow_dispatch 的 variant 输入"
+    grep -q 'bash ci/dispatch.sh' "$f"       && fail "$f 不该自己 dispatch"
   fi
 done
 

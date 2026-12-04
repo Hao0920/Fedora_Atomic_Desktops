@@ -27,8 +27,10 @@ IMG="ghcr.io/$OWNER/fedora-atomic-desktops-$NAME$SUFFIX"
 # chunkah：按 digest 固定，避免上游 latest 漂移把构建结果带偏（当前对应 2026-10 的构建）
 CHUNKAH="quay.io/coreos/chunkah@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523"
 
-# 不可变 tag：日期（本地时区）+ run number
+# 不可变 tag：日期（本地时区）+ run number。同一次 run 重跑时补 attempt，
+# 否则重跑会用同一个 tag 覆盖已经推出去的历史镜像，"不可变"就名不副实了
 TAG="$(TZ=Asia/Shanghai date +%Y%m%d)-$GITHUB_RUN_NUMBER"
+if [ "${GITHUB_RUN_ATTEMPT:-1}" != "1" ]; then TAG="$TAG-$GITHUB_RUN_ATTEMPT"; fi
 CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # actions/checkout 把 token 写进了本仓库的 git 配置，从那里取，避免在 YAML 里出现表达式
@@ -37,19 +39,34 @@ CRED="$(printf '%s' "${AUTH##*basic }" | base64 -d)"
 TOKEN="${CRED#x-access-token:}"
 printf '%s' "$TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
-# base 镜像不存在时给出可读的失败原因，而不是让 podman 抛一句看不懂的 pull 错误
-if [ "$V" != none ]; then
-  if ! podman pull "$BASE" >/dev/null 2>&1; then
-    echo "base 镜像不可用：$BASE" >&2
+# 夜间无人值守时，一次 5xx 不该废掉整轮：pull/push 都过一遍重试
+retry() { local n="$1"; shift; local i; for i in $(seq 1 "$n"); do "$@" && return 0; if [ "$i" -lt "$n" ]; then sleep $((i * 15)); fi; done; return 1; }
+
+# 先显式 pull 基底，做两件事：
+#   1) base 不存在时给出可读的失败原因，而不是让 podman 抛一句看不懂的 pull 错误
+#   2) 拿到 digest 记进 label——只写 :latest 是浮动的，事后无法回答"这张桌面镜像是基于哪天的 base"
+if ! retry 3 podman pull "$BASE" >/dev/null; then
+  echo "base 镜像不可用：$BASE" >&2
+  if [ "$V" = none ]; then
+    echo "上游 fedora-bootc:45 拉不下来，检查 quay.io 可达性或稍后重试" >&2
+  else
     echo "先手动跑一次 build-base（V=$V），再回来构建桌面镜像" >&2
-    exit 1
   fi
+  exit 1
 fi
+BASE_DIGEST="$(podman image inspect --format '{{.Digest}}' "$BASE" 2>/dev/null || true)"
+# digest 拿不到时不拦构建（不要让一个纯元数据字段废掉整轮），只是少记一条 label
+case "$BASE_DIGEST" in
+  sha256:*)
+    DIGEST_LABEL="--label org.opencontainers.image.base.digest=$BASE_DIGEST" ;;
+  *)
+    echo "警告：基底 digest 不是 sha256: 形态（$BASE_DIGEST），base.digest label 省略" >&2
+    DIGEST_LABEL="" ;;
+esac
 
 # 第一步：照常构建一张普通镜像，先落在本地存储里，tag 带 raw 前缀，不推
-# --pull=newer：基底 tag 浮动，每次构建跟上游 digest 走，不会用 runner 上的旧副本
+# 基底刚在同一轮里 pull 过，这里不再 --pull：避免多一次联网，也保证 label 里的 digest 就是实际用的那份
 podman build \
-  --pull=newer \
   --build-arg "BASE=$BASE" \
   --build-arg "ENVIRONMENT=$ENVGRP" \
   --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
@@ -58,6 +75,7 @@ podman build \
   --label "org.opencontainers.image.revision=$GITHUB_SHA" \
   --label "org.opencontainers.image.created=$CREATED" \
   --label "org.opencontainers.image.base.name=$BASE" \
+  $DIGEST_LABEL \
   -t "$IMG:raw-$TAG" \
   -f Containerfile .
 
@@ -66,6 +84,8 @@ podman build \
 # 切完之后同样的改动只会落到几个几十 MB 的层里。
 # 配置从 podman inspect 读，labels（含 version/revision/containers.bootc）原样保留，
 # 只有 created 会按 inspect 里的 Created 时间重算，所以不需要额外传 --source-date-epoch。
+# --label KEY- 把从基底继承的 ostree/rpmostree 元数据全剥掉（否则镜像自称是 ostree 提交）；
+# --annotation 只能加不能删，version 那条目录要用 tag 盖掉上游继承的 45.xxx 值。
 CFG="$(mktemp)"
 OUTDIR="$(mktemp -d "$PWD/.chunkah.XXXXXX")"
 podman inspect "$IMG:raw-$TAG" > "$CFG"
@@ -77,10 +97,14 @@ podman run --rm \
   "$CHUNKAH" build \
   --verbose \
   --compressed \
-  --max-layers 256 \
+  --max-layers 384 \
   --prune /sysroot/ \
   --label ostree.commit- \
   --label ostree.final-diffid- \
+  --label ostree.bootable- \
+  --label ostree.linux- \
+  --label rpmostree.inputhash- \
+  --annotation "org.opencontainers.image.version=$TAG" \
   --config /chunkah-config.json \
   --output oci:/run/out/chunked
 
@@ -93,7 +117,7 @@ podman tag "$CHUNKED" "$IMG:$TAG" "$IMG:latest"
 rm -rf "$OUTDIR" "$CFG"
 
 # 先推不可变 tag，再推 latest：latest 永远指向一个已经完整发布出去的版本
-podman push "$IMG:$TAG"
-podman push "$IMG:latest"
+retry 3 podman push "$IMG:$TAG"
+retry 3 podman push "$IMG:latest"
 
 podman images

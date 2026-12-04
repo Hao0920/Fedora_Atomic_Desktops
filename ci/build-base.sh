@@ -10,11 +10,14 @@ esac
 
 OWNER="$(echo "${GITHUB_REPOSITORY%%/*}" | tr 'A-Z' 'a-z')"
 IMG="ghcr.io/$OWNER/fedora-atomic-desktops-nvidia-$V-base"
+BASE="quay.io/fedora/fedora-bootc:45"
 
 # chunkah：按 digest 固定，避免上游 latest 漂移把构建结果带偏
 CHUNKAH="quay.io/coreos/chunkah@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523"
 
+# 不可变 tag：日期 + run number；同一 run 重跑时补 attempt，避免覆盖已推出去的同名 tag
 TAG="$(TZ=Asia/Shanghai date +%Y%m%d)-$GITHUB_RUN_NUMBER"
+if [ "${GITHUB_RUN_ATTEMPT:-1}" != "1" ]; then TAG="$TAG-$GITHUB_RUN_ATTEMPT"; fi
 CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # actions/checkout 把 token 写进了本仓库的 git 配置，从那里取，避免在 YAML 里出现表达式
@@ -23,19 +26,38 @@ CRED="$(printf '%s' "${AUTH##*basic }" | base64 -d)"
 TOKEN="${CRED#x-access-token:}"
 printf '%s' "$TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
+# 夜间无人值守时，一次 5xx 不该废掉整轮：pull/push 都过一遍重试
+retry() { local n="$1"; shift; local i; for i in $(seq 1 "$n"); do "$@" && return 0; if [ "$i" -lt "$n" ]; then sleep $((i * 15)); fi; done; return 1; }
+
+# 显式 pull 基底并取 digest：label 里要记的是这一个具体基底，不是一个浮动 tag
+if ! retry 3 podman pull "$BASE" >/dev/null; then
+  echo "上游基底不可用：$BASE" >&2
+  exit 1
+fi
+BASE_DIGEST="$(podman image inspect --format '{{.Digest}}' "$BASE" 2>/dev/null || true)"
+case "$BASE_DIGEST" in
+  sha256:*)
+    DIGEST_LABEL="--label org.opencontainers.image.base.digest=$BASE_DIGEST" ;;
+  *)
+    echo "警告：基底 digest 不是 sha256: 形态（$BASE_DIGEST），base.digest label 省略" >&2
+    DIGEST_LABEL="" ;;
+esac
+
 podman build \
-  --pull=newer \
+  --build-arg "BASE=$BASE" \
   --build-arg "DRIVER=$DRIVER" \
   --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
   --label "org.opencontainers.image.title=fedora-atomic-desktops-nvidia-$V-base" \
   --label "org.opencontainers.image.version=$TAG" \
   --label "org.opencontainers.image.revision=$GITHUB_SHA" \
   --label "org.opencontainers.image.created=$CREATED" \
-  --label "org.opencontainers.image.base.name=quay.io/fedora/fedora-bootc:45" \
+  --label "org.opencontainers.image.base.name=$BASE" \
+  $DIGEST_LABEL \
   -t "$IMG:raw-$TAG" \
   -f Containerfile.nvidia .
 
-# base 只有 ~1.8 GB，128 层就够；桌面镜像给 256，因为 KDE 一个组就带几百个包
+# base 只有 ~1.8 GB，160 层足够；桌面镜像给 384，因为 KDE 一个组就带几百个包
+# 上限放宽是为了少合并小层：合并得越狠，改一处就要整块重下
 CFG="$(mktemp)"
 OUTDIR="$(mktemp -d "$PWD/.chunkah.XXXXXX")"
 podman inspect "$IMG:raw-$TAG" > "$CFG"
@@ -47,10 +69,14 @@ podman run --rm \
   "$CHUNKAH" build \
   --verbose \
   --compressed \
-  --max-layers 128 \
+  --max-layers 160 \
   --prune /sysroot/ \
   --label ostree.commit- \
   --label ostree.final-diffid- \
+  --label ostree.bootable- \
+  --label ostree.linux- \
+  --label rpmostree.inputhash- \
+  --annotation "org.opencontainers.image.version=$TAG" \
   --config /chunkah-config.json \
   --output oci:/run/out/chunked
 
@@ -61,7 +87,7 @@ podman tag "$CHUNKED" "$IMG:$TAG" "$IMG:latest"
 rm -rf "$OUTDIR" "$CFG"
 
 # 先推不可变 tag，再推 latest：latest 永远指向一个已经完整发布出去的版本
-podman push "$IMG:$TAG"
-podman push "$IMG:latest"
+retry 3 podman push "$IMG:$TAG"
+retry 3 podman push "$IMG:latest"
 
 podman images
