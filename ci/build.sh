@@ -17,10 +17,26 @@ OWNER="$(echo "${GITHUB_REPOSITORY%%/*}" | tr 'A-Z' 'a-z')"
 # 驱动变体：none 直接用上游基底，580/620 用 Containerfile.nvidia 产出的 base 镜像
 case "${V:?V is not set}" in
   none) SUFFIX="";            BASE="quay.io/fedora/fedora-bootc:45" ;;
-  580)  SUFFIX="-nvidia-580"; BASE="ghcr.io/$OWNER/fedora-atomic-desktops-nvidia-580-base:latest" ;;
-  620)  SUFFIX="-nvidia-620"; BASE="ghcr.io/$OWNER/fedora-atomic-desktops-nvidia-620-base:latest" ;;
+  580)  SUFFIX="-nvidia-580"; BASE_REPO="ghcr.io/$OWNER/fedora-atomic-desktops-nvidia-580-base" ;;
+  620)  SUFFIX="-nvidia-620"; BASE_REPO="ghcr.io/$OWNER/fedora-atomic-desktops-nvidia-620-base" ;;
   *) echo "unknown driver variant: $V" >&2; exit 1 ;;
 esac
+
+# base workflow 派发时会带上本轮 base 的不可变 tag。workflow_dispatch 的输入在事件 JSON 里，
+# 从 GITHUB_EVENT_PATH 读，这样不用在 YAML 里写 ${{ }}（这条链路会改写表达式）。
+# tag 形态先校验：手填错了就退回 latest，不让一个坏参数废掉整轮构建。
+BASE_TAG=""
+if [ "$V" != none ] && [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -f "${GITHUB_EVENT_PATH}" ]; then
+  BASE_TAG="$(python3 -c 'import json,os;d=json.load(open(os.environ["GITHUB_EVENT_PATH"])) or {};print((d.get("inputs") or {}).get("base_tag") or "")' 2>/dev/null || true)"
+  case "$BASE_TAG" in
+    "") ;;
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9]*) ;;
+    *) echo "警告：base_tag 形态不对（$BASE_TAG），退回 latest" >&2; BASE_TAG="" ;;
+  esac
+fi
+[ -z "$BASE_TAG" ] || echo "使用指定 base：$BASE_REPO:$BASE_TAG"
+# none 变体的 BASE 已经写死（上游 45），nvidia 变体才在这里拼 tag
+[ "$V" = none ] || BASE="$BASE_REPO:${BASE_TAG:-latest}"
 
 IMG="ghcr.io/$OWNER/fedora-atomic-desktops-$NAME$SUFFIX"
 
@@ -52,13 +68,21 @@ retry() { local n="$1"; shift; local i; for i in $(seq 1 "$n"); do "$@" && retur
 #   1) base 不存在时给出可读的失败原因，而不是让 podman 抛一句看不懂的 pull 错误
 #   2) 拿到 digest 记进 label——只写 :latest 是浮动的，事后无法回答"这张桌面镜像是基于哪天的 base"
 if ! retry 3 podman pull "$BASE" >/dev/null; then
-  echo "base 镜像不可用：$BASE" >&2
-  if [ "$V" = none ]; then
-    echo "上游 fedora-bootc:45 拉不下来，检查 quay.io 可达性或稍后重试" >&2
+  if [ -n "$BASE_TAG" ]; then
+    # 指定了 tag 却拉不到：跨了午夜日期、或者那个 tag 已被 prune 清掉，退回 latest 而不是直接死
+    echo "警告：$BASE 拉不下来，退回 latest" >&2
+    BASE_TAG=""
+    BASE="$BASE_REPO:latest"
+    retry 3 podman pull "$BASE" >/dev/null || { echo "base 镜像不可用：$BASE" >&2; exit 1; }
   else
-    echo "先手动跑一次 build-base（V=$V），再回来构建桌面镜像" >&2
+    echo "base 镜像不可用：$BASE" >&2
+    if [ "$V" = none ]; then
+      echo "上游 fedora-bootc:45 拉不下来，检查 quay.io 可达性或稍后重试" >&2
+    else
+      echo "先手动跑一次 build-base（V=$V），再回来构建桌面镜像" >&2
+    fi
+    exit 1
   fi
-  exit 1
 fi
 BASE_DIGEST="$(podman image inspect --format '{{.Digest}}' "$BASE" 2>/dev/null || true)"
 # digest 拿不到时不拦构建（不要让一个纯元数据字段废掉整轮），只是少记一条 label

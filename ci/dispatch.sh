@@ -21,10 +21,22 @@ esac
 CRED="$(printf '%s' "${AUTH##*basic }" | base64 -d)"
 TOKEN="${CRED#x-access-token:}"
 
+# base 的不可变 tag 和 build-base.sh 用同一个公式：日期（Asia/Shanghai）+ run number，重跑补 attempt。
+# 带着它触发，桌面构建就不用猜 latest 是哪一批——同一轮派出去的 5 个桌面用的是同一份 base。
+# none 变体不经过 nvidia base，不带这个参数。
+BASE_TAG=""
+if [ "$VARIANT" != none ]; then
+  BASE_TAG="$(TZ=Asia/Shanghai date +%Y%m%d)-$GITHUB_RUN_NUMBER"
+  [ "${GITHUB_RUN_ATTEMPT:-1}" = "1" ] || BASE_TAG="$BASE_TAG-$GITHUB_RUN_ATTEMPT"
+fi
+
+ARGS=(-f "variant=$VARIANT")
+[ -z "$BASE_TAG" ] || ARGS+=(-f "base_tag=$BASE_TAG")
+
 for w in kde gnome sway budgie cosmic; do
   # 网络抖动时重试，触发失败会让当天的桌面镜像停在旧版本
   for i in 1 2 3; do
-    if GH_TOKEN="$TOKEN" gh workflow run "build-$w.yml" --ref main -f "variant=$VARIANT"; then
+    if GH_TOKEN="$TOKEN" gh workflow run "build-$w.yml" --ref main "${ARGS[@]}"; then
       echo "dispatched build-$w.yml (variant=$VARIANT)"
       break
     fi

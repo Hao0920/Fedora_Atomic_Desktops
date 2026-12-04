@@ -99,7 +99,11 @@ for s in ci/*.sh; do
   if bash -n "$s" 2>/dev/null; then ok "bash -n $s"; else fail "bash -n $s"; fi
 done
 
-# 6) build.sh 引用的 base 镜像名，必须与 build-base.sh 产出的命名规则一致
+# 6) base 批次绑定：build.sh 从事件 JSON 读 base_tag，dispatch.sh 要把它传下去
+grep -q 'GITHUB_EVENT_PATH' ci/build.sh      || fail "ci/build.sh 没有从事件 JSON 读 base_tag"
+grep -q 'base_tag=\$BASE_TAG' ci/dispatch.sh || fail "ci/dispatch.sh 没有把 base_tag 传给桌面 workflow"
+
+# 6b) build.sh 引用的 base 镜像名，必须与 build-base.sh 产出的命名规则一致
 grep -q 'nvidia-$V-base' ci/build-base.sh || fail "ci/build-base.sh 的产物名不含 nvidia-\$V-base 规则"
 for v in 580 620; do
   grep -q "nvidia-$v-base" ci/build.sh || fail "ci/build.sh 没有引用 nvidia-$v-base"
@@ -138,6 +142,7 @@ for f in .github/workflows/build-*.yml; do
       grep -q "if: inputs.variant == 'all' || inputs.variant == '$v'" "$f" || fail "$f 的 V: $v job 没有按 variant 输入做判断"
     done
     grep -q '^      variant:' "$f"           || fail "$f 缺 workflow_dispatch 的 variant 输入"
+    grep -q '^      base_tag:' "$f"          || fail "$f 缺 base_tag 输入（base 批次绑定要用）"
     grep -q 'bash ci/dispatch.sh' "$f"       && fail "$f 不该自己 dispatch"
     grep -q '^concurrency:' "$f" && fail "$f 顶层不要声明 concurrency（三个变体分派会互相顶掉）"
     for v in none 580 620; do
