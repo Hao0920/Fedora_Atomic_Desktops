@@ -1,10 +1,10 @@
 name: build-base
 
 on:
-  # 每天 UTC 16:17 = 北京 00:17，避开整点（GitHub 调度高峰会延迟几十分钟到一小时）
-  # 注意：cron 只认默认分支上的这份文件
-  schedule:
-    - cron: '17 16 * * *'
+  # 暂不启用定时，只留手动触发。
+  # 将来改回 nightly 只需在上面的 on: 下加两行：
+  #   schedule:
+  #     - cron: '17 16 * * *'      # UTC 16:17 = 北京 00:17，避开整点
   workflow_dispatch:
 
 permissions:
