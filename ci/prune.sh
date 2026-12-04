@@ -49,23 +49,34 @@ def call(method, path):
         body = r.read()
         return (json.loads(body) if body else None)
 
+MAX_PAGES = 200  # 2 万个版本，正常仓库到不了；真到了说明有异常，不能当"清理完成"
+
+class PageCap(RuntimeError):
+    pass
+
 def list_versions(pkg):
-    # 必须翻页：一个包长期跑 nightly 很容易过 100 个版本，只读第一页会漏掉最老的那批
+    # 必须翻页：一个包长期跑 nightly 很容易过 100 个版本，只读第一页会漏掉最老的那批。
+    # 一直读到不满一页为止；只有撞上 MAX_PAGES 才停，并且报错而不是假装读完了。
     out, page = [], 1
     while True:
         vs = call("GET", f"/users/{owner}/packages/container/{pkg}/versions?per_page=100&page={page}") or []
         if not vs:
-            break
+            return out
         out.extend(vs)
-        if len(vs) < 100 or page >= 20:
-            break
+        if len(vs) < 100:
+            return out
         page += 1
-    return out
+        if page > MAX_PAGES:
+            raise PageCap(f"读到第 {MAX_PAGES} 页仍有满页返回，分页没有读完")
 
 errors = 0
 for pkg in pkgs:
     try:
         versions = list_versions(pkg)
+    except PageCap as e:
+        errors += 1
+        print(f"失败 {pkg}: {e}（结果不完整，不能当作清理完成）")
+        continue
     except urllib.error.URLError as e:
         if getattr(e, "code", None) == 404:
             print(f"跳过 {pkg}: 包不存在")
@@ -89,6 +100,7 @@ for pkg in pkgs:
             continue
         if dry:
             print(f"  [dry-run] 将删除 {pkg} {tags}")
+            deleted += 1
             continue
         try:
             call("DELETE", f"/users/{owner}/packages/container/{pkg}/versions/{v['id']}")
@@ -97,7 +109,7 @@ for pkg in pkgs:
         except urllib.error.URLError as e:
             errors += 1
             print(f"  删除失败 {pkg} {tags}: {e}")
-    print(f"{pkg}: 共 {len(versions)} 个版本，保留 {len(versions) - deleted}，删除 {deleted}")
+    print(f"{pkg}: 共 {len(versions)} 个版本，{'拟删除' if dry else '删除'} {deleted}，保留 {len(versions) - deleted}")
 
 if errors:
     print(f"有 {errors} 处失败")
