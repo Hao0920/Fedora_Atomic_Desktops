@@ -71,16 +71,18 @@ RUN set -eux; \
 # 镜像里不能带固定 machine-id
 RUN truncate -s 0 /etc/machine-id || rm -f /etc/machine-id
 
-# 构建期残留清理：这些是 rpm 脚本在容器里跑出来的东西，运行时没有意义，
-# bootc 也要求镜像里 /var/log 为空、/run 与 /tmp 不带内容。
+# 构建期残留清理：只碰 rpm 脚本在容器里留下、运行时没有意义的东西。
 #   - dnf 的日志与元数据缓存（含 repos/*/countme 这类非目录文件）
 #   - akmods 的编译日志
-#   - rpm 脚本在 /run、/tmp 里建的空目录（/run/cups、/run/dnf、/run/lock 等，启动时是 tmpfs）
+#   - /tmp、/var/tmp 里的临时文件
+# 不碰 /run：构建容器里 /run/systemd/resolve/stub-resolv.conf 这类是运行时挂载点，
+# rm 会报 "Device or resource busy"，set -e 直接把整轮构建打死；bootc 启动时 /run 挂的是
+# tmpfs，镜像里带不带内容都不会被用上，清它没有收益，nonempty-run-tmp 那条接受。
 # 清完再 dnf clean 会重建缓存目录，所以顺序是先 clean 再 rm。
 RUN set -eux; \
     dnf5 -y clean all; \
     rm -f /var/log/dnf5.log* /var/log/dnf.log* /var/log/hawkey.log*; \
-    rm -rf /var/log/akmods /var/lib/dnf /var/cache/* /run/* /tmp/* /var/tmp/*
+    rm -rf /var/log/akmods /var/lib/dnf /var/cache/* /tmp/* /var/tmp/*
 
 # 不带 --fatal-warnings：三条 warning 里有两条清不干净，属于上游/打包层面的事实。
 #   sysusers     akmods 用户在 RPM Fusion 的 akmods 包里创建，但那个包不带 sysusers.d 条目
