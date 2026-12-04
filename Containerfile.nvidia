@@ -4,8 +4,10 @@ ARG BASE=quay.io/fedora/fedora-bootc:45
 
 FROM ${BASE}
 
-# 580 = GTX 1080 及更老（Pascal 及之前，没有 GSP，必须闭源模块）
-# 620 = GTX 16xx / RTX（Turing 起支持 GSP，开源模块可用）
+# 580 = Maxwell / Pascal（GTX 750 到 GTX 10 系）：没有 GSP，必须用闭源模块
+# 620 = Turing 及更新（GTX 16 系 / RTX 20 系起）：支持 GSP，开源模块可用
+# 不要按"GTX 后面数字"选：Kepler（GTX 700 系）和 Fermi 更老的卡 580xx 也不支持，
+# 判断依据是 GPU 架构和 PCI ID，不是型号名
 # 没有 none：不带驱动的镜像直接基于上游 fedora-bootc，不经过这里
 ARG DRIVER=580
 
