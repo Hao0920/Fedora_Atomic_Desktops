@@ -6,6 +6,8 @@ FROM ${BASE}
 
 # 装哪套桌面由构建参数决定，五个镜像共用这一份
 ARG ENVIRONMENT=@kde-desktop-environment
+# FROM 之前的 ARG 只在 FROM 里有效，RUN 里要用得在 stage 内再声明一次
+ARG BASE
 
 # /usr/lib 下的覆盖文件（nouveau 屏蔽）。驱动 base 里已有，这里再拷一次是给不带驱动的镜像用
 COPY system_files/ /
@@ -36,10 +38,19 @@ RUN set -eux; \
     dnf5 -y clean all
 
 # 装驱动镜像时，桌面组会把 nvidia-gpu-firmware 和 nouveau 的 Vulkan ICD 带回来
-# （它们挂在 hardware-support 组里），所以删除必须放在装桌面之后
+# （它们挂在 hardware-support 组里），所以处理必须放在装桌面之后。
+# 分两种情况：
+#   620 走开源内核模块，GSP 固件只能由 nvidia-gpu-firmware 提供（开源模块不自带），
+#       删了 Turing 及更新的卡直接起不来，必须留；
+#   580 走闭源模块，驱动包自带固件（xorg-x11-drv-nvidia 里有 /usr/lib/firmware/nvidia/<版本>/gsp_*.bin），
+#       Fedora 那个包只对 nouveau 有意义，删掉即可。
+ARG BASE
 RUN set -eux; \
     if compgen -G "/usr/lib/modules/*/extra/nvidia*" >/dev/null; then \
-        rpm -q nvidia-gpu-firmware >/dev/null 2>&1 && dnf5 -y remove --no-autoremove nvidia-gpu-firmware; \
+        case "$BASE" in \
+          *-620-*) echo "620 用开源模块，保留 nvidia-gpu-firmware"; ;; \
+          *) rpm -q nvidia-gpu-firmware >/dev/null 2>&1 && dnf5 -y remove --no-autoremove nvidia-gpu-firmware; ;; \
+        esac; \
         rm -f /usr/share/vulkan/icd.d/nouveau_icd.*.json; \
         dnf5 -y clean all; \
     fi
