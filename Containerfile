@@ -59,19 +59,14 @@ RUN set -eux; \
     fi; \
     find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' | sort; \
     test -n "$(find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' -print -quit)"; \
-    dnf5 -y remove akmods kmodtool kernel-devel-matched "kernel-devel-$kver" gcc make rpm-build; \
+    dnf5 -y remove akmods kmodtool kernel-devel-matched "kernel-devel-$kver" gcc cpp make rpm-build; \
     rm -rf /run/akmods /var/cache/akmods /usr/lib/rpm/macros.d/macros.nvidia-closed; \
     dnf5 -y clean all
 
 # 桌面环境，由 --build-arg ENVIRONMENT 指定
-# 砍掉环境组自带的开发/办公之外的包袱：blender、切片软件、KDE 教育软件等
-# 删包和装包必须在同一个 RUN，否则文件已经落在上一层，下载体积一分不省
+# F45 的五个环境组都不带 blender/切片软件/KDE 教育软件，不需要清理
 RUN set -eux; \
     dnf5 -y install "$ENVIRONMENT"; \
-    bloat="blender prusa-slicer meshlab slic3r openscad openscad-MCAD admesh printrun cura kstars klettres kalzium kgeography kiten parley step kig khangman ktouch kanagram kmplot kbruch kturtle cantor kwordquiz rocs blinken kalgebra marble"; \
-    hit=""; \
-    for p in $bloat; do rpm -q "$p" >/dev/null 2>&1 && hit="$hit $p"; done; \
-    test -z "$hit" || dnf5 -y remove $hit; \
     if [ "$DRIVER" != none ]; then \
         rpm -q nvidia-gpu-firmware >/dev/null 2>&1 && dnf5 -y remove nvidia-gpu-firmware; \
         rm -f /usr/share/vulkan/icd.d/nouveau_icd.*.json; \
