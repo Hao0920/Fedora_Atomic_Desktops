@@ -7,6 +7,10 @@ set -euo pipefail
 # DRY_RUN=1 只打印清单不动手，第一次跑先用它看一遍。
 KEEP="${KEEP_VERSIONS:-8}"
 DRY="${DRY_RUN:-0}"
+case "$KEEP" in
+  ''|*[!0-9]*) echo "KEEP_VERSIONS 必须是正整数（当前 '${KEEP_VERSIONS:-}'）" >&2; exit 1 ;;
+esac
+[ "$KEEP" -ge 1 ] || { echo "KEEP_VERSIONS 必须 >= 1" >&2; exit 1; }
 OWNER="$(echo "${GITHUB_REPOSITORY_OWNER:?}" | tr 'A-Z' 'a-z')"
 
 AUTH="$(git config --get http.https://github.com/.extraheader || true)"

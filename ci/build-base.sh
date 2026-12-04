@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 驱动变体：580 = GTX 1080 及更老，620 = GTX 16xx / RTX
+# 驱动变体：580 = Maxwell/Pascal/Volta（无 GSP，闭源模块），620 = Turing 及更新（GSP，开源模块）
 case "${V:?V is not set}" in
   580) DRIVER=580 ;;
   620) DRIVER=620 ;;
@@ -22,7 +22,7 @@ CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # actions/checkout 把 token 写进了本仓库的 git 配置，从那里取，避免在 YAML 里出现表达式
 AUTH="$(git config --get http.https://github.com/.extraheader || true)"
-# checkout 把 token 写在自己的配置（v7 起放进 RUNNER_TEMP 的凭据文件再用 include.path 引用），
+# checkout 把 token 写在自己的配置（v6 起放进 RUNNER_TEMP 的凭据文件再用 include.path 引用，v7 沿用），
 # 键名不变、git config 读配置时会跟随 include，所以这条路仍然有效；取不到就直接报死
 case "$AUTH" in
   *basic\ *) ;;

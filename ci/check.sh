@@ -139,7 +139,10 @@ for f in .github/workflows/build-*.yml; do
     done
     grep -q '^      variant:' "$f"           || fail "$f 缺 workflow_dispatch 的 variant 输入"
     grep -q 'bash ci/dispatch.sh' "$f"       && fail "$f 不该自己 dispatch"
-    grep -q '^concurrency:' "$f" && fail "$f 不要声明 concurrency（三个变体分派会互相顶掉）"
+    grep -q '^concurrency:' "$f" && fail "$f 顶层不要声明 concurrency（三个变体分派会互相顶掉）"
+    for v in none 580 620; do
+      grep -q "^      group: build-$base-$v\$" "$f" || fail "$f 的 V: $v job 缺 job 级并发组（同变体并发会互相覆盖 latest）"
+    done
   fi
 done
 
