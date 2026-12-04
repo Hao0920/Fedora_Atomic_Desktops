@@ -1,0 +1,69 @@
+# NVIDIA 驱动的前置镜像，供下面那份 Containerfile 用 FROM 引用。
+# 目的是让驱动只编译两次（580 / 620 各一次），而不是每个桌面变体各编一次。
+FROM quay.io/fedora/fedora-bootc:45
+
+# 580 = GTX 1080 及更老（Pascal 及之前，没有 GSP，必须闭源模块）
+# 620 = GTX 16xx / RTX（Turing 起支持 GSP，开源模块可用）
+# 没有 none：不带驱动的镜像直接基于上游 fedora-bootc，不经过这里
+ARG DRIVER=580
+
+# /usr/lib 下的覆盖文件（nouveau 屏蔽）
+COPY system_files/ /
+
+# /opt 指向 /var/opt，否则开机后往 /opt 写东西会失败（/ 是只读的）
+RUN rmdir /opt && ln -s -T /var/opt /opt
+
+# 部分包的安装脚本需要这个目录存在
+RUN mkdir -p /var/roothome
+
+# dnf5 的 config-manager 等子命令在这个包里，基底没带
+RUN dnf5 -y install dnf5-plugins && \
+    dnf5 -y clean all
+
+# rpmfusion：NVIDIA 只在这里
+RUN dnf5 -y install \
+      https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-45.noarch.rpm \
+      https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-45.noarch.rpm && \
+    dnf5 -y clean all
+
+# 驱动：rpmfusion 在 F45 只发源码（akmod），构建期现场对着镜像里的内核编译
+RUN set -eux; \
+    trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "== FAILED rc=$rc =="; rpm --eval "%{?_without_kmod_nvidia_detect}" || true; tail -n 200 /var/cache/akmods/*/*.log 2>/dev/null || true; }' EXIT; \
+    case "$DRIVER" in \
+      580)  drvpkgs="akmod-nvidia-580xx xorg-x11-drv-nvidia-580xx xorg-x11-drv-nvidia-580xx-cuda" ;; \
+      620)  drvpkgs="akmod-nvidia xorg-x11-drv-nvidia xorg-x11-drv-nvidia-cuda" ;; \
+      *)    echo "unknown DRIVER: $DRIVER" >&2; exit 1 ;; \
+    esac; \
+    kver="$(rpm -q kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -V | tail -1)"; \
+    echo "kernel: $kver"; \
+    dnf5 -y install akmods kmodtool "kernel-devel-$kver"; \
+    getent passwd akmods >/dev/null || systemd-sysusers /usr/lib/sysusers.d/akmods.conf; \
+    if [ "$DRIVER" = 580 ]; then \
+        install -d /usr/lib/rpm/macros.d; \
+        echo '%_without_kmod_nvidia_detect 1' > /usr/lib/rpm/macros.d/macros.nvidia-closed; \
+        test "$(rpm --eval '%{?_without_kmod_nvidia_detect}')" = 1; \
+    fi; \
+    install -d /usr/lib/modules-load.d; \
+    echo nvidia_drm > /usr/lib/modules-load.d/nvidia.conf; \
+    echo nvidia_uvm >> /usr/lib/modules-load.d/nvidia.conf; \
+    install -d -o akmods -g akmods /run/akmods; \
+    dnf5 -y install $drvpkgs; \
+    if ! akmods --force --kernels "$kver"; then \
+        cat /var/cache/akmods/*/.last.log /var/cache/akmods/*/*.log 2>/dev/null | tail -200; \
+        exit 1; \
+    fi; \
+    if [ "$DRIVER" = 580 ] && grep -rq "Using nvidia-open" /var/cache/akmods; then \
+        echo "580 编成了 open 模块，Pascal 没有 GSP，装不上" >&2; \
+        tail -40 /var/cache/akmods/*/*.log 2>/dev/null || true; \
+        exit 1; \
+    fi; \
+    find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' | sort; \
+    test -n "$(find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' -print -quit)"; \
+    dnf5 -y remove akmods kmodtool kernel-devel-matched "kernel-devel-$kver" gcc cpp make rpm-build; \
+    rm -rf /run/akmods /var/cache/akmods /usr/lib/rpm/macros.d/macros.nvidia-closed; \
+    dnf5 -y clean all
+
+# 镜像里不能带固定 machine-id
+RUN truncate -s 0 /etc/machine-id || rm -f /etc/machine-id
+
+RUN bootc container lint

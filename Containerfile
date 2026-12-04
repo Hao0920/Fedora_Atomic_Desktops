@@ -1,77 +1,56 @@
-FROM quay.io/fedora/fedora-bootc:45
+# 桌面镜像：在 base 镜像之上只装 comps 环境组。
+# BASE 可以是上游 fedora-bootc（不带驱动），也可以是 Containerfile.nvidia 产出的驱动 base 镜像
+ARG BASE=quay.io/fedora/fedora-bootc:45
+
+FROM ${BASE}
 
 # 装哪套桌面由构建参数决定，五个镜像共用这一份
 ARG ENVIRONMENT=@kde-desktop-environment
 
-# 显卡变体：none / 580（GTX 1080 及更老）/ 620（GTX 16xx、RTX）
-ARG DRIVER=none
-
-# /usr/lib 下的覆盖文件（nouveau 屏蔽等）
+# /usr/lib 下的覆盖文件（nouveau 屏蔽）。驱动 base 里已有，这里再拷一次是给不带驱动的镜像用
 COPY system_files/ /
 
-# /opt 指向 /var/opt，否则开机后往 /opt 写东西会失败（/ 是只读的）
-RUN rmdir /opt && ln -s -T /var/opt /opt
+# 以下准备步骤在驱动 base 里已经做过，写成幂等形式，让两种 BASE 都适用
+RUN if [ ! -L /opt ]; then rmdir /opt; fi && ln -sfnT /var/opt /opt && test -L /opt
 
-# 部分包的安装脚本需要这个目录存在
 RUN mkdir -p /var/roothome
 
-# dnf5 的 config-manager 等子命令在这个包里，基底没带
-RUN dnf5 -y install dnf5-plugins && \
-    dnf5 -y clean all
+RUN rpm -q dnf5-plugins >/dev/null 2>&1 || \
+    { dnf5 -y install dnf5-plugins && dnf5 -y clean all; }
 
-# rpmfusion：NVIDIA 和 ffmpeg 只在这里
-RUN dnf5 -y install \
-      https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-45.noarch.rpm \
-      https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-45.noarch.rpm && \
-    dnf5 -y clean all
+RUN rpm -q rpmfusion-free-release >/dev/null 2>&1 || \
+    { dnf5 -y install \
+        https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-45.noarch.rpm \
+        https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-45.noarch.rpm && \
+      dnf5 -y clean all; }
 
-# 显卡：rpmfusion 在 F45 只发源码（akmod），构建期现场编译
-RUN set -eux; \
-    trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "== FAILED rc=$rc =="; rpm --eval "%{?_without_kmod_nvidia_detect}" || true; tail -n 200 /var/cache/akmods/*/*.log 2>/dev/null || true; }' EXIT; \
-    case "$DRIVER" in \
-      none) rm -f /usr/lib/modprobe.d/99-nvidia.conf; echo "no nvidia driver requested"; exit 0 ;; \
-      580)  drvpkgs="akmod-nvidia-580xx xorg-x11-drv-nvidia-580xx xorg-x11-drv-nvidia-580xx-cuda" ;; \
-      620)  drvpkgs="akmod-nvidia xorg-x11-drv-nvidia xorg-x11-drv-nvidia-cuda" ;; \
-      *)    echo "unknown DRIVER: $DRIVER" >&2; exit 1 ;; \
-    esac; \
-    kver="$(rpm -q kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -V | tail -1)"; \
-    echo "kernel: $kver"; \
-    dnf5 -y install akmods kmodtool "kernel-devel-$kver"; \
-    getent passwd akmods >/dev/null || systemd-sysusers /usr/lib/sysusers.d/akmods.conf; \
-    if [ "$DRIVER" = 580 ]; then \
-        install -d /usr/lib/rpm/macros.d; \
-        echo '%_without_kmod_nvidia_detect 1' > /usr/lib/rpm/macros.d/macros.nvidia-closed; \
-        test "$(rpm --eval '%{?_without_kmod_nvidia_detect}')" = 1; \
-    fi; \
-    install -d /usr/lib/modules-load.d; \
-    echo nvidia_drm > /usr/lib/modules-load.d/nvidia.conf; \
-    echo nvidia_uvm >> /usr/lib/modules-load.d/nvidia.conf; \
-    install -d -o akmods -g akmods /run/akmods; \
-    dnf5 -y install $drvpkgs; \
-    if ! akmods --force --kernels "$kver"; then \
-        cat /var/cache/akmods/*/.last.log /var/cache/akmods/*/*.log 2>/dev/null | tail -200; \
-        exit 1; \
-    fi; \
-    if [ "$DRIVER" = 580 ] && grep -rq "Using nvidia-open" /var/cache/akmods; then \
-        echo "580 编成了 open 模块，Pascal 没有 GSP，装不上" >&2; \
-        tail -40 /var/cache/akmods/*/*.log 2>/dev/null || true; \
-        exit 1; \
-    fi; \
-    find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' | sort; \
-    test -n "$(find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' -print -quit)"; \
-    dnf5 -y remove akmods kmodtool kernel-devel-matched "kernel-devel-$kver" gcc cpp make rpm-build; \
-    rm -rf /run/akmods /var/cache/akmods /usr/lib/rpm/macros.d/macros.nvidia-closed; \
-    dnf5 -y clean all
+# 没有 NVIDIA 驱动的镜像（核显 / AMD / Intel）不该屏蔽 nouveau
+RUN if ! compgen -G "/usr/lib/modules/*/extra/nvidia*" >/dev/null; then \
+        rm -f /usr/lib/modprobe.d/99-nvidia.conf; \
+    fi
 
 # 桌面环境，由 --build-arg ENVIRONMENT 指定
-# F45 的五个环境组都不带 blender/切片软件/KDE 教育软件，不需要清理
+# F45 的五个环境组都不带 blender/切片软件/KDE 教育软件，不需要额外清理
 RUN set -eux; \
     dnf5 -y install "$ENVIRONMENT"; \
-    if [ "$DRIVER" != none ]; then \
+    dnf5 -y clean all
+
+# 装驱动镜像时，桌面组会把 nvidia-gpu-firmware 和 nouveau 的 Vulkan ICD 带回来
+# （它们挂在 hardware-support 组里），所以删除必须放在装桌面之后
+RUN set -eux; \
+    if compgen -G "/usr/lib/modules/*/extra/nvidia*" >/dev/null; then \
         rpm -q nvidia-gpu-firmware >/dev/null 2>&1 && dnf5 -y remove nvidia-gpu-firmware; \
         rm -f /usr/share/vulkan/icd.d/nouveau_icd.*.json; \
-    fi; \
-    dnf5 -y clean all
+        dnf5 -y clean all; \
+    fi
+
+# 装桌面时若带进了新内核，base 里编好的模块会失配，这里挡一下
+RUN set -eux; \
+    if compgen -G "/usr/lib/modules/*/extra/nvidia*" >/dev/null; then \
+        kver="$(rpm -q kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -V | tail -1)"; \
+        test -n "$(find "/usr/lib/modules/$kver/extra" -name 'nvidia*.ko*' -print -quit)" || \
+            { echo "驱动模块与当前内核 $kver 失配，base 镜像需要重建" >&2; exit 1; }; \
+    fi
 
 # 显示管理器都挂在 graphical.target 上，基底默认落在 multi-user
 RUN systemctl set-default graphical.target
