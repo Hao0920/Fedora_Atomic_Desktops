@@ -13,13 +13,17 @@ permissions:
   contents: read
   packages: write
 
-# 这里刻意不声明 concurrency：base 会给同一份 workflow 分别派三个变体，
-# 而同组只容得下「一个运行 + 一个等待」，后到的会把等待中的顶掉，
-# 结果是 580 / 620 必有一个不构建。不同变体的 job 互不相干，并行即可。
+# 顶层不声明 concurrency：base 会给同一份 workflow 分别派三个变体，同一个组只容得下
+# 「一个运行 + 一个等待」，后到的会把等待中的顶掉，580/620 必有一个不构建。
+# 并发组下沉到 job：三个变体各有独立的组名（build-<桌面>-<变体>），互不阻塞，
+# 但同一个变体被重复触发时会排队，避免两个构建同时推 latest 把新镜像覆盖成旧的。
 
 jobs:
   none:
     if: inputs.variant == 'all' || inputs.variant == 'none'
+    concurrency:
+      group: build-cosmic-none
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -34,6 +38,9 @@ jobs:
 
   nvidia-580:
     if: inputs.variant == 'all' || inputs.variant == '580'
+    concurrency:
+      group: build-cosmic-580
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -48,6 +55,9 @@ jobs:
 
   nvidia-620:
     if: inputs.variant == 'all' || inputs.variant == '620'
+    concurrency:
+      group: build-cosmic-620
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
