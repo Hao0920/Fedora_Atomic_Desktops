@@ -1,0 +1,20 @@
+name: check
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repo-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet --break-system-packages pyyaml
+      - name: Repo checks
+        run: bash ci/check.sh
