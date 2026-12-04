@@ -26,11 +26,12 @@ esac
 # 从 GITHUB_EVENT_PATH 读，这样不用在 YAML 里写 ${{ }}（这条链路会改写表达式）。
 # tag 形态先校验：手填错了就退回 latest，不让一个坏参数废掉整轮构建。
 BASE_TAG=""
+BASE_UNVERIFIED=0
 if [ "$V" != none ] && [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -f "${GITHUB_EVENT_PATH}" ]; then
   BASE_TAG="$(python3 -c 'import json,os;d=json.load(open(os.environ["GITHUB_EVENT_PATH"])) or {};print((d.get("inputs") or {}).get("base_tag") or "")' 2>/dev/null || true)"
   case "$BASE_TAG" in
     "") ;;
-    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9]*) ;;
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9]*|run-[0-9]*) ;;
     *) echo "警告：base_tag 形态不对（$BASE_TAG），退回 latest" >&2; BASE_TAG="" ;;
   esac
 fi
@@ -69,8 +70,11 @@ retry() { local n="$1"; shift; local i; for i in $(seq 1 "$n"); do "$@" && retur
 #   2) 拿到 digest 记进 label——只写 :latest 是浮动的，事后无法回答"这张桌面镜像是基于哪天的 base"
 if ! retry 3 podman pull "$BASE" >/dev/null; then
   if [ -n "$BASE_TAG" ]; then
-    # 指定了 tag 却拉不到：跨了午夜日期、或者那个 tag 已被 prune 清掉，退回 latest 而不是直接死
-    echo "警告：$BASE 拉不下来，退回 latest" >&2
+    # 指定了 tag 却拉不到：那个指针 tag 已被 prune 清掉，或者 base 那边隔太久才推上来。
+    # 仍然退回 latest 而不是直接死——整晚一张镜像都不出，代价比"用了隔壁批次"更大。
+    # 但不静默：base 没按指定批次拉到，就把本轮标成 unverified，最后不推 latest。
+    echo "警告：$BASE 拉不下来，退回 latest；本轮标记为 base 未验证，不推 latest" >&2
+    BASE_UNVERIFIED=1
     BASE_TAG=""
     BASE="$BASE_REPO:latest"
     retry 3 podman pull "$BASE" >/dev/null || { echo "base 镜像不可用：$BASE" >&2; exit 1; }
@@ -143,11 +147,21 @@ podman rmi "$IMG:raw-$TAG" || true
 
 # 第三步：把切好的镜像拉回本地存储，再把 tag 指过去（raw 那个不保留）
 CHUNKED="$(podman pull "oci:$OUTDIR/chunked")"
-podman tag "$CHUNKED" "$IMG:$TAG" "$IMG:latest"
+if [ "$BASE_UNVERIFIED" = "1" ]; then
+  podman tag "$CHUNKED" "$IMG:$TAG"
+else
+  podman tag "$CHUNKED" "$IMG:$TAG" "$IMG:latest"
+fi
 rm -rf "$OUTDIR" "$CFG"
 
-# 先推不可变 tag，再推 latest：latest 永远指向一个已经完整发布出去的版本
+# 先推不可变 tag，再推 latest：latest 永远指向一个已经完整发布出去的版本。
+# base 没按指定批次拉到时不推 latest：latest 只允许指向批次一致的镜像，
+# 否则一次静默回退就能让 latest 悄悄换到别的 base 上，事后无从查证。
 retry 3 podman push "$IMG:$TAG"
-retry 3 podman push "$IMG:latest"
+if [ "$BASE_UNVERIFIED" = "1" ]; then
+  echo "警告：base 未验证，跳过 latest 推送（本次只在 $IMG:$TAG 可拉）" >&2
+else
+  retry 3 podman push "$IMG:latest"
+fi
 
 podman images

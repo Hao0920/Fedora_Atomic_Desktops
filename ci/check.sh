@@ -103,6 +103,15 @@ done
 grep -q 'GITHUB_EVENT_PATH' ci/build.sh      || fail "ci/build.sh 没有从事件 JSON 读 base_tag"
 grep -q 'base_tag=\$BASE_TAG' ci/dispatch.sh || fail "ci/dispatch.sh 没有把 base_tag 传给桌面 workflow"
 
+# 6a) tag 不许两边各自按本地日期算：跨午夜 base 与 dispatch 会算出不同日期。
+#     统一用 run-<RUN_ID> 指针，RUN_ID 在同一个 workflow run 的所有 job 里恒定。
+grep -q 'run-\${GITHUB_RUN_ID' ci/dispatch.sh   || fail "ci/dispatch.sh 没用 run-\$GITHUB_RUN_ID 生成 base_tag"
+grep -q 'run-\$GITHUB_RUN_ID'   ci/build-base.sh || fail "ci/build-base.sh 没推 run-\$GITHUB_RUN_ID 指针 tag"
+grep -q 'run-\[0-9\]\*'     ci/build.sh      || fail "ci/build.sh 的 tag 形态校验没接受 run-<数字>"
+grep -q 'run-\\d+'             ci/prune.sh      || fail "ci/prune.sh 的清理规则不认 run-<数字>（指针 tag 会堆积）"
+# 回退必须留痕：拉不到指定 base 时不许静默推 latest
+grep -q 'BASE_UNVERIFIED' ci/build.sh || fail "ci/build.sh 回退 latest 后没有标记，会和正常批次混在一起"
+
 # 6b) build.sh 引用的 base 镜像名，必须与 build-base.sh 产出的命名规则一致
 grep -q 'nvidia-$V-base' ci/build-base.sh || fail "ci/build-base.sh 的产物名不含 nvidia-\$V-base 规则"
 for v in 580 620; do

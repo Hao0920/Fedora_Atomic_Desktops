@@ -21,13 +21,14 @@ esac
 CRED="$(printf '%s' "${AUTH##*basic }" | base64 -d)"
 TOKEN="${CRED#x-access-token:}"
 
-# base 的不可变 tag 和 build-base.sh 用同一个公式：日期（Asia/Shanghai）+ run number，重跑补 attempt。
-# 带着它触发，桌面构建就不用猜 latest 是哪一批——同一轮派出去的 5 个桌面用的是同一份 base。
+# 传给桌面构建的是 base 推的指针 tag run-<RUN_ID>（见 ci/build-base.sh）。
+# 这里不再自己算日期：日期+run号 的 tag 取决于执行时的本地时间，跨过午夜时
+# base job 和这个 dispatch job 会算出不同的日期，桌面就拿不到本批的 base。
+# RUN_ID 在同一个 workflow run 的所有 job 里都一样，与时间无关。
 # none 变体不经过 nvidia base，不带这个参数。
 BASE_TAG=""
 if [ "$VARIANT" != none ]; then
-  BASE_TAG="$(TZ=Asia/Shanghai date +%Y%m%d)-$GITHUB_RUN_NUMBER"
-  [ "${GITHUB_RUN_ATTEMPT:-1}" = "1" ] || BASE_TAG="$BASE_TAG-$GITHUB_RUN_ATTEMPT"
+  BASE_TAG="run-${GITHUB_RUN_ID:?}"
 fi
 
 ARGS=(-f "variant=$VARIANT")

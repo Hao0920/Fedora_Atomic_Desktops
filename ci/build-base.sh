@@ -16,7 +16,7 @@ BASE="quay.io/fedora/fedora-bootc:45"
 CHUNKAH="quay.io/coreos/chunkah@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523"
 
 # 不可变 tag：日期 + run number；同一 run 重跑时补 attempt，避免覆盖已推出去的同名 tag
-TAG="$(TZ=Asia/Shanghai date +%Y%m%d)-$GITHUB_RUN_NUMBER"
+TAG="$(TZ=Asia/Shanghai date +%Y%m%d)-${GITHUB_RUN_NUMBER:?}"
 if [ "${GITHUB_RUN_ATTEMPT:-1}" != "1" ]; then TAG="$TAG-$GITHUB_RUN_ATTEMPT"; fi
 CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
@@ -95,5 +95,12 @@ rm -rf "$OUTDIR" "$CFG"
 # 先推不可变 tag，再推 latest：latest 永远指向一个已经完整发布出去的版本
 retry 3 podman push "$IMG:$TAG"
 retry 3 podman push "$IMG:latest"
+
+# 再推一个只给 CI 内部用的指针 tag：run-<RUN_ID>。
+# 派生桌面构建时要告诉它"用我这一批 base"，而日期+run号 的 tag 是拿构建机器本地时间算的，
+# 跨过午夜那两个 job 算出来的日期会不一样。RUN_ID 在整个 workflow run 里恒定，不受时间影响。
+POINTER="run-$GITHUB_RUN_ID"
+podman tag "$IMG:$TAG" "$IMG:$POINTER"
+retry 3 podman push "$IMG:$POINTER"
 
 podman images
