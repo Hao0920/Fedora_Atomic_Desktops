@@ -127,6 +127,7 @@ for f in .github/workflows/build-*.yml; do
     grep -q 'bash ci/dispatch.sh none'     "$f" || fail "$f 缺 dispatch.sh none 的触发步骤"
     grep -q '^    needs: \[nvidia-580, nvidia-620\]$' "$f" && \
       fail "$f 还有依赖两个 base 的触发 job（一个失败会连带跳过不带驱动的变体）"
+    grep -q '^concurrency:' "$f" || fail "$f 缺 concurrency（nightly 重复触发会叠加）"
     [ -f ci/dispatch.sh ] || fail "ci/dispatch.sh 缺失"
     [ -f ci/prune.sh ] || fail "ci/prune.sh 缺失（ghcr 旧 tag 无人清理）"
   else
@@ -138,6 +139,7 @@ for f in .github/workflows/build-*.yml; do
     done
     grep -q '^      variant:' "$f"           || fail "$f 缺 workflow_dispatch 的 variant 输入"
     grep -q 'bash ci/dispatch.sh' "$f"       && fail "$f 不该自己 dispatch"
+    grep -q '^concurrency:' "$f" && fail "$f 不要声明 concurrency（三个变体分派会互相顶掉）"
   fi
 done
 

@@ -11,7 +11,13 @@ case "$VARIANT" in
   *) echo "unknown variant: $VARIANT" >&2; exit 1 ;;
 esac
 
-AUTH="$(git config --get http.https://github.com/.extraheader)"
+AUTH="$(git config --get http.https://github.com/.extraheader || true)"
+# checkout 把 token 写在自己的配置（v7 起放进 RUNNER_TEMP 的凭据文件再用 include.path 引用），
+# 键名不变、git config 读配置时会跟随 include，所以这条路仍然有效；取不到就直接报死
+case "$AUTH" in
+  *basic\ *) ;;
+  *) echo "取不到 checkout 写入的凭据（http.https://github.com/.extraheader 为空），检查 persist-credentials" >&2; exit 1 ;;
+esac
 CRED="$(printf '%s' "${AUTH##*basic }" | base64 -d)"
 TOKEN="${CRED#x-access-token:}"
 

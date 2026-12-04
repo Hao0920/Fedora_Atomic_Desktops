@@ -4,10 +4,16 @@ set -euo pipefail
 # 清理 ghcr 上的旧 dated tag：每个包只保留最近 KEEP_VERSIONS 个版本，带 latest 的永远留着。
 # 只删"全部 tag 都长成日期-run 形态"的版本，遇到别的 tag（latest、手工打的）一律跳过，
 # 保证这个脚本不会误删人类手动推上去的东西。
+# DRY_RUN=1 只打印清单不动手，第一次跑先用它看一遍。
 KEEP="${KEEP_VERSIONS:-8}"
+DRY="${DRY_RUN:-0}"
 OWNER="$(echo "${GITHUB_REPOSITORY_OWNER:?}" | tr 'A-Z' 'a-z')"
 
-AUTH="$(git config --get http.https://github.com/.extraheader)"
+AUTH="$(git config --get http.https://github.com/.extraheader || true)"
+case "$AUTH" in
+  *basic\ *) ;;
+  *) echo "取不到 checkout 写入的凭据（http.https://github.com/.extraheader 为空），检查 persist-credentials" >&2; exit 1 ;;
+esac
 CRED="$(printf '%s' "${AUTH##*basic }" | base64 -d)"
 TOKEN="${CRED#x-access-token:}"
 
@@ -19,14 +25,15 @@ for d in kde gnome sway budgie cosmic; do
 done
 PKGS="$PKGS fedora-atomic-desktops-nvidia-580-base fedora-atomic-desktops-nvidia-620-base"
 
-OWNER="$OWNER" KEEP="$KEEP" TOKEN="$TOKEN" PKGS="$PKGS" python3 - <<'PY'
+OWNER="$OWNER" KEEP="$KEEP" DRY="$DRY" TOKEN="$TOKEN" PKGS="$PKGS" python3 - <<'PY'
 import json, os, re, sys, urllib.error, urllib.request
 
 owner = os.environ["OWNER"]
 keep_n = int(os.environ["KEEP"])
+dry = os.environ["DRY"] == "1"
 token = os.environ["TOKEN"]
 pkgs = os.environ["PKGS"].split()
-API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+API = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
 DATED = re.compile(r"\d{8}-\d+(?:-\d+)?")
 
 def call(method, path):
@@ -42,12 +49,29 @@ def call(method, path):
         body = r.read()
         return (json.loads(body) if body else None)
 
+def list_versions(pkg):
+    # 必须翻页：一个包长期跑 nightly 很容易过 100 个版本，只读第一页会漏掉最老的那批
+    out, page = [], 1
+    while True:
+        vs = call("GET", f"/users/{owner}/packages/container/{pkg}/versions?per_page=100&page={page}") or []
+        if not vs:
+            break
+        out.extend(vs)
+        if len(vs) < 100 or page >= 20:
+            break
+        page += 1
+    return out
+
 errors = 0
 for pkg in pkgs:
     try:
-        versions = call("GET", f"/users/{owner}/packages/container/{pkg}/versions?per_page=100") or []
-    except urllib.error.HTTPError as e:
-        print(f"跳过 {pkg}: HTTP {e.code}")
+        versions = list_versions(pkg)
+    except urllib.error.URLError as e:
+        if getattr(e, "code", None) == 404:
+            print(f"跳过 {pkg}: 包不存在")
+        else:
+            errors += 1
+            print(f"失败 {pkg}: 列版本 {e}")
         continue
     versions.sort(key=lambda v: v["created_at"], reverse=True)
     keep = {v["id"] for v in versions[:keep_n]}
@@ -57,20 +81,26 @@ for pkg in pkgs:
             keep.add(v["id"])
     deleted = 0
     for v in versions:
+        tags = ((v.get("metadata") or {}).get("container") or {}).get("tags") or []
         if v["id"] in keep:
             continue
-        tags = ((v.get("metadata") or {}).get("container") or {}).get("tags") or []
         if not tags or not all(DATED.fullmatch(t) for t in tags):
-            print(f"  跳过 {pkg} id={v['id']} tags={tags}")
+            print(f"  保留 {pkg} id={v['id']} tags={tags}（非纯日期 tag，不自动删）")
+            continue
+        if dry:
+            print(f"  [dry-run] 将删除 {pkg} {tags}")
             continue
         try:
             call("DELETE", f"/users/{owner}/packages/container/{pkg}/versions/{v['id']}")
             deleted += 1
             print(f"  删除 {pkg} {tags}")
-        except urllib.error.HTTPError as e:
+        except urllib.error.URLError as e:
             errors += 1
-            print(f"  删除失败 {pkg} {tags}: HTTP {e.code} {e.reason}")
+            print(f"  删除失败 {pkg} {tags}: {e}")
     print(f"{pkg}: 共 {len(versions)} 个版本，保留 {len(versions) - deleted}，删除 {deleted}")
 
-print(f"失败 {errors} 个" if errors else "全部完成")
+if errors:
+    print(f"有 {errors} 处失败")
+    sys.exit(1)
+print("全部完成")
 PY
