@@ -7,6 +7,11 @@ permissions:
   contents: read
   packages: write
 
+# 同一桌面的构建串行化：连点两次不会有两个 run 同时往同一组 tag 写
+concurrency:
+  group: build-cosmic
+  cancel-in-progress: false
+
 env:
   D: COSMIC
   VS: none 580 620
@@ -16,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Free disk space
         run: sudo rm -rf /opt/hostedtoolcache /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
       - name: Build and push
