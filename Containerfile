@@ -44,6 +44,33 @@ RUN set -eux; \
         dnf5 -y clean all; \
     fi
 
+# 中文输入法：ibus 框架保留（日韩 anthy/hangul、m17n 都不动），只把中文引擎换成 rime。
+# rime 里中英切换是引擎内的状态机：Shift 一键切、空格直接把编码上屏，不用回车确认。
+# 替换的三组都是"同一功能的另一种实现"，删掉不丢功能，白霜方案里有对应：
+#   拼音 -> rime_frost（另有 6 种双拼）
+#   注音 -> bopomofo / bopomofo_tw
+#   仓颉 -> cangjie5
+# 删除列表逐个用 rpm -q 探测：KDE/Budgie/COSMIC 有 13 个 ibus 包、GNOME 只有 8 个，
+# 各家组里不一定装全，缺的跳过，不让 dnf 因为"包不存在"整条失败。
+# Sway 的组里一个 ibus 包都没有（它本来就没有中文输入法），换无处可换，故排除；
+# 哪天要给 Sway 配中文，那是"新装一套输入法 + 会话变量"，属于另一件事。
+# 词库固定 1.0.6 并按 sha256 校验；解压后约 107 MB，方案里大量 lua 处理器，所以必须带 librime-lua
+RUN set -eux; \
+    if [ "$ENVIRONMENT" != "@sway-desktop-environment" ]; then \
+        dnf5 -y install ibus-rime librime-lua; \
+        gone=""; \
+        for p in ibus-libpinyin libpinyin libpinyin-data ibus-chewing libchewing ibus-table-chinese-cangjie ibus-table-chinese ibus-table; do \
+            rpm -q "$p" >/dev/null 2>&1 && gone="$gone $p"; \
+        done; \
+        if [ -n "$gone" ]; then dnf5 -y remove --no-autoremove $gone; fi; \
+        python3 -c "import urllib.request as u; u.urlretrieve('https://github.com/gaboolic/rime-frost/releases/download/1.0.6/rime-frost-schemas.zip', '/tmp/rime-frost.zip')"; \
+        echo "ef588b6ed789e07125869cc6612961de849b1947dc352e6a8364e91d67ce0a4a  /tmp/rime-frost.zip" | sha256sum -c -; \
+        mkdir -p /usr/share/rime-data; \
+        python3 -c "import zipfile; zipfile.ZipFile('/tmp/rime-frost.zip').extractall('/usr/share/rime-data')"; \
+        rm -f /tmp/rime-frost.zip; \
+        dnf5 -y clean all; \
+    fi
+
 # 装桌面时若带进了新内核，base 里编好的模块会失配，这里挡一下
 RUN set -eux; \
     if compgen -G "/usr/lib/modules/*/extra/nvidia*" >/dev/null; then \
@@ -61,4 +88,5 @@ RUN systemctl mask bootc-fetch-apply-updates.timer
 # 镜像里不能带固定 machine-id
 RUN truncate -s 0 /etc/machine-id || rm -f /etc/machine-id
 
-RUN bootc container lint
+# --fatal-warnings：warning 也按失败处理，别让"差不多对"的镜像悄悄推出去
+RUN bootc container lint --fatal-warnings

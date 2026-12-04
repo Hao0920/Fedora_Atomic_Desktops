@@ -1,6 +1,8 @@
 # NVIDIA 驱动的前置镜像，供下面那份 Containerfile 用 FROM 引用。
 # 目的是让驱动只编译两次（580 / 620 各一次），而不是每个桌面变体各编一次。
-FROM quay.io/fedora/fedora-bootc:45
+ARG BASE=quay.io/fedora/fedora-bootc:45
+
+FROM ${BASE}
 
 # 580 = GTX 1080 及更老（Pascal 及之前，没有 GSP，必须闭源模块）
 # 620 = GTX 16xx / RTX（Turing 起支持 GSP，开源模块可用）
@@ -11,7 +13,8 @@ ARG DRIVER=580
 COPY system_files/ /
 
 # /opt 指向 /var/opt，否则开机后往 /opt 写东西会失败（/ 是只读的）
-RUN rmdir /opt && ln -s -T /var/opt /opt
+# 写成幂等形式：万一上游哪天自己把 /opt 做成软链，这里不会以 rmdir 失败
+RUN if [ ! -L /opt ]; then rmdir /opt; fi && ln -sfnT /var/opt /opt && test -L /opt
 
 # 部分包的安装脚本需要这个目录存在
 RUN mkdir -p /var/roothome
@@ -59,11 +62,12 @@ RUN set -eux; \
     fi; \
     find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' | sort; \
     test -n "$(find "/usr/lib/modules/$kver/extra" -type f -name 'nvidia*.ko*' -print -quit)"; \
-    dnf5 -y remove akmods kmodtool kernel-devel-matched "kernel-devel-$kver" gcc cpp make rpm-build; \
+    dnf5 -y remove --no-autoremove akmods kmodtool kernel-devel-matched "kernel-devel-$kver" gcc cpp make rpm-build; \
     rm -rf /run/akmods /var/cache/akmods /usr/lib/rpm/macros.d/macros.nvidia-closed; \
     dnf5 -y clean all
 
 # 镜像里不能带固定 machine-id
 RUN truncate -s 0 /etc/machine-id || rm -f /etc/machine-id
 
-RUN bootc container lint
+# --fatal-warnings：warning 也按失败处理，别让"差不多对"的镜像悄悄推出去
+RUN bootc container lint --fatal-warnings
