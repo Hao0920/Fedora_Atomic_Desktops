@@ -1,0 +1,38 @@
+name: build-base
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+# 同一驱动 base 只留一个在跑：连点多次只保留“运行中 + 最新一次待跑”
+concurrency:
+  group: build-base
+  cancel-in-progress: false
+
+jobs:
+  nvidia-580:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      V: 580
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Free disk space
+        run: sudo rm -rf /opt/hostedtoolcache /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+      - name: Build and push
+        run: bash ci/build-base.sh
+
+  nvidia-620:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      V: 620
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Free disk space
+        run: sudo rm -rf /opt/hostedtoolcache /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+      - name: Build and push
+        run: bash ci/build-base.sh
