@@ -114,6 +114,13 @@ for f in .github/workflows/build-*.yml; do
       grep -q "^      V: $v$" "$f" || fail "$f 缺 V: $v 的 job"
     done
     grep -q '^      V: none$' "$f" && fail "$f 不应有 none 变体（none 直接用上游基底）"
+    # 定时是可选开关：声明了 schedule 就必须配 cron（注释里的示例不算）
+    if grep -q '^  schedule:' "$f"; then
+      grep -q '^    - cron:' "$f" || fail "$f 声明了 schedule 但缺 cron"
+    fi
+    grep -q '^  actions: write' "$f"     || fail "$f 缺 actions: write（无法触发桌面 workflow）"
+    grep -q '^    needs: \[nvidia-580, nvidia-620\]$' "$f" || fail "$f 的 trigger-desktop 未依赖两个 base"
+    [ -f ci/dispatch.sh ] || fail "ci/dispatch.sh 缺失"
   else
     got="$(grep -m1 '^ *D:' "$f" | awk '{print tolower($2)}')"
     [ "$base" = "$got" ] || fail "$f 的 D=$got 与文件名 $base 不一致"
