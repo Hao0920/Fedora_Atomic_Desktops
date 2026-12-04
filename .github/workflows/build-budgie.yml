@@ -8,6 +8,10 @@ on:
         type: choice
         options: [all, none, "580", "620"]
         default: all
+      base_tag:
+        description: "本轮 NVIDIA base 的不可变 tag（空 = latest）"
+        type: string
+        required: false
 
 permissions:
   contents: read
