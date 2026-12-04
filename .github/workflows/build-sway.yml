@@ -13,10 +13,9 @@ permissions:
   contents: read
   packages: write
 
-# 同一桌面的构建串行：连点多次只会保留“运行中 + 最新一次待跑”，中间的被取消
-concurrency:
-  group: build-sway
-  cancel-in-progress: false
+# 这里刻意不声明 concurrency：base 会给同一份 workflow 分别派三个变体，
+# 而同组只容得下「一个运行 + 一个等待」，后到的会把等待中的顶掉，
+# 结果是 580 / 620 必有一个不构建。不同变体的 job 互不相干，并行即可。
 
 jobs:
   none:
