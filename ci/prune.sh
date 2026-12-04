@@ -38,7 +38,7 @@ dry = os.environ["DRY"] == "1"
 token = os.environ["TOKEN"]
 pkgs = os.environ["PKGS"].split()
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
-DATED = re.compile(r"\d{8}-\d+(?:-\d+)?|run-\d+")
+DATED = re.compile(r"\d{8}-\d+(?:-\d+)?|run-\d+-\d+")
 
 def call(method, path):
     req = urllib.request.Request(

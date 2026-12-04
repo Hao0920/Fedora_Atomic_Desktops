@@ -96,10 +96,12 @@ rm -rf "$OUTDIR" "$CFG"
 retry 3 podman push "$IMG:$TAG"
 retry 3 podman push "$IMG:latest"
 
-# 再推一个只给 CI 内部用的指针 tag：run-<RUN_ID>。
+# 再推一个只给 CI 内部用的指针 tag：run-<RUN_ID>-<ATTEMPT>。
 # 派生桌面构建时要告诉它"用我这一批 base"，而日期+run号 的 tag 是拿构建机器本地时间算的，
-# 跨过午夜那两个 job 算出来的日期会不一样。RUN_ID 在整个 workflow run 里恒定，不受时间影响。
-POINTER="run-$GITHUB_RUN_ID"
+# 跨过午夜那两个 job 算出来的日期会不一样。RUN_ID 在整个 workflow run 里恒定，不受时间影响；
+# 但重跑（Re-run）时 RUN_ID 不变、只有 RUN_ATTEMPT 递增，所以 attempt 必须进 tag——
+# 否则第二次重跑会覆盖第一次的指针，把还在拉 base 的桌面悄悄指到另一张镜像上。
+POINTER="run-$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}"
 podman tag "$IMG:$TAG" "$IMG:$POINTER"
 retry 3 podman push "$IMG:$POINTER"
 

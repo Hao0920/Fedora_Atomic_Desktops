@@ -24,16 +24,17 @@ esac
 
 # base workflow 派发时会带上本轮 base 的不可变 tag。workflow_dispatch 的输入在事件 JSON 里，
 # 从 GITHUB_EVENT_PATH 读，这样不用在 YAML 里写 ${{ }}（这条链路会改写表达式）。
-# tag 形态先校验：手填错了就退回 latest，不让一个坏参数废掉整轮构建。
+# tag 形态先校验。形态只有两种合法：日期-run 号 和 run-<RUN_ID>-<ATTEMPT>。
+# 填错了不硬死（手工触发时一个拼错不该浪费整轮），但必须标成未验证，见下面的 BASE_UNVERIFIED。
 BASE_TAG=""
 BASE_UNVERIFIED=0
 if [ "$V" != none ] && [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -f "${GITHUB_EVENT_PATH}" ]; then
   BASE_TAG="$(python3 -c 'import json,os;d=json.load(open(os.environ["GITHUB_EVENT_PATH"])) or {};print((d.get("inputs") or {}).get("base_tag") or "")' 2>/dev/null || true)"
-  case "$BASE_TAG" in
-    "") ;;
-    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9]*|run-[0-9]*) ;;
-    *) echo "警告：base_tag 形态不对（$BASE_TAG），退回 latest" >&2; BASE_TAG="" ;;
-  esac
+  if [ -n "$BASE_TAG" ] && ! [[ "$BASE_TAG" =~ ^([0-9]{8}-[0-9]+(-[0-9]+)?|run-[0-9]+-[0-9]+)$ ]]; then
+    echo "警告：base_tag 形态不对（$BASE_TAG），退回 latest；本轮标记为 base 未验证，不推 latest" >&2
+    BASE_UNVERIFIED=1
+    BASE_TAG=""
+  fi
 fi
 [ -z "$BASE_TAG" ] || echo "使用指定 base：$BASE_REPO:$BASE_TAG"
 # none 变体的 BASE 已经写死（上游 45），nvidia 变体才在这里拼 tag
