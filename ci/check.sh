@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 仓库自检：在烧掉一次 90 分钟构建之前，先把语法类错误挡在本地/CI 入口
+# 仓库自检：在烧掉一次构建之前，先把语法和跨文件一致性错误挡在 CI 入口
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -35,76 +35,92 @@ else
   skip "YAML 解析（没有 PyYAML，跳过）"
 fi
 
-# 3) Containerfile 每个 RUN 块单独过 bash -n
+# 3) 每份 Containerfile 的 RUN 块单独过 bash -n，并检查有没有漏写续行符导致的孤立行
 python3 - <<'PY' || rc=1
-import os, subprocess, sys, tempfile
-lines = open("Containerfile").read().split("\n")
-blocks, i = [], 0
-while i < len(lines):
-    if lines[i].startswith("RUN "):
-        buf = lines[i][4:]
-        while buf.rstrip().endswith("\\") and i + 1 < len(lines):
-            i += 1
-            buf = buf.rstrip()[:-1] + "\n" + lines[i]
-        blocks.append(buf)
-    i += 1
-bad = 0
-for n, b in enumerate(blocks, 1):
-    fd, path = tempfile.mkstemp(suffix=".sh"); os.close(fd)
-    with open(path, "w") as fh:
-        fh.write("#!/bin/bash\nset -euo pipefail\n" + b + "\n")
-    r = subprocess.run(["bash", "-n", path], capture_output=True, text=True)
-    os.unlink(path)
-    if r.returncode:
-        print("FAIL  Containerfile RUN #%d: %s" % (n, r.stderr.strip())); bad = 1
-if not bad:
-    print("OK    Containerfile %d 个 RUN 块" % len(blocks))
+import glob, os, subprocess, sys, tempfile
 
-# 续行符写漏时，后续行会变成孤立行，Containerfile 解析时报未知指令，这里提前拦住
 INSTR = {"FROM", "RUN", "ARG", "COPY", "ADD", "ENV", "LABEL", "WORKDIR", "USER",
          "EXPOSE", "ENTRYPOINT", "CMD", "VOLUME", "SHELL", "HEALTHCHECK",
          "STOPSIGNAL", "ONBUILD", "MAINTAINER"}
-cont, orphans = False, []
-for idx, line in enumerate(lines, 1):
-    if cont:
+
+bad = 0
+for cf in sorted(glob.glob("Containerfile*")):
+    lines = open(cf).read().split("\n")
+
+    blocks, i = [], 0
+    while i < len(lines):
+        if lines[i].startswith("RUN "):
+            buf = lines[i][4:]
+            while buf.rstrip().endswith("\\") and i + 1 < len(lines):
+                i += 1
+                buf = buf.rstrip()[:-1] + "\n" + lines[i]
+            blocks.append(buf)
+        i += 1
+
+    for n, b in enumerate(blocks, 1):
+        fd, path = tempfile.mkstemp(suffix=".sh"); os.close(fd)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/bash\nset -euo pipefail\n" + b + "\n")
+        r = subprocess.run(["bash", "-n", path], capture_output=True, text=True)
+        os.unlink(path)
+        if r.returncode:
+            print("FAIL  %s RUN #%d: %s" % (cf, n, r.stderr.strip())); bad = 1
+
+    cont, orphans = False, []
+    for idx, line in enumerate(lines, 1):
+        if cont:
+            cont = line.rstrip().endswith("\\")
+            continue
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.split(None, 1)[0].upper() not in INSTR:
+            orphans.append((idx, s[:70]))
         cont = line.rstrip().endswith("\\")
-        continue
-    s = line.strip()
-    if not s or s.startswith("#"):
-        continue
-    if s.split(None, 1)[0].upper() not in INSTR:
-        orphans.append((idx, s[:70]))
-    cont = line.rstrip().endswith("\\")
-if orphans:
     for idx, s in orphans:
-        print("FAIL  Containerfile 第 %d 行是孤立行（大概率漏了续行符 \\）：%s" % (idx, s))
-    bad = 1
-else:
-    print("OK    Containerfile 无孤立行")
+        print("FAIL  %s 第 %d 行是孤立行（大概率漏了续行符 \\）：%s" % (cf, idx, s)); bad = 1
+
+    if not bad:
+        print("OK    %s：%d 个 RUN 块，无孤立行" % (cf, len(blocks)))
 sys.exit(bad)
 PY
 
-# 4) Containerfile 的收尾必须是 lint
-if tail -n 3 Containerfile | grep -q 'bootc container lint'; then
-  ok "Containerfile 以 bootc container lint 收尾"
-else
-  fail "Containerfile 最后一句不是 bootc container lint"
-fi
+# 4) 每份 Containerfile 的收尾必须是 lint
+for cf in Containerfile*; do
+  if tail -n 3 "$cf" | grep -q 'bootc container lint'; then
+    ok "$cf 以 bootc container lint 收尾"
+  else
+    fail "$cf 最后一句不是 bootc container lint"
+  fi
+done
 
 # 5) 脚本语法
 for s in ci/*.sh; do
   if bash -n "$s" 2>/dev/null; then ok "bash -n $s"; else fail "bash -n $s"; fi
 done
 
-# 6) 每份 workflow 的 D 与文件名对得上，且三个变体齐全
-for f in .github/workflows/build-*.yml; do
-  want="$(basename "$f" .yml)"; want="${want#build-}"
-  got="$(grep -m1 '^ *D:' "$f" | awk '{print tolower($2)}')"
-  [ "$want" = "$got" ] || fail "$f 的 D=$got 与文件名 $want 不一致"
-  for v in none 580 620; do
-    grep -q "^      V: $v$" "$f" || fail "$f 缺 V: $v 的 job"
-  done
+# 6) build.sh 引用的 base 镜像名，必须与 build-base.sh 产出的命名规则一致
+grep -q 'nvidia-$V-base' ci/build-base.sh || fail "ci/build-base.sh 的产物名不含 nvidia-\$V-base 规则"
+for v in 580 620; do
+  grep -q "nvidia-$v-base" ci/build.sh || fail "ci/build.sh 没有引用 nvidia-$v-base"
 done
-[ "$rc" -eq 0 ] && ok "五份 workflow 的 D 与三个变体齐全"
+[ "$rc" -eq 0 ] && ok "base 镜像命名规则在 build-base.sh 与 build.sh 之间一致"
+
+# 7) 桌面 workflow：文件名对得上 D，三个变体齐全；base workflow：只有 580/620
+for f in .github/workflows/build-*.yml; do
+  base="$(basename "$f" .yml)"; base="${base#build-}"
+  if [ "$base" = "base" ]; then
+    for v in 580 620; do
+      grep -q "^      V: $v$" "$f" || fail "$f 缺 V: $v 的 job"
+    done
+    grep -q '^      V: none$' "$f" && fail "$f 不应有 none 变体（none 直接用上游基底）"
+  else
+    got="$(grep -m1 '^ *D:' "$f" | awk '{print tolower($2)}')"
+    [ "$base" = "$got" ] || fail "$f 的 D=$got 与文件名 $base 不一致"
+    for v in none 580 620; do
+      grep -q "^      V: $v$" "$f" || fail "$f 缺 V: $v 的 job"
+    done
+  fi
+done
 
 exit "$rc"
