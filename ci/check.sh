@@ -89,6 +89,13 @@ PY
 for cf in Containerfile*; do
   if tail -n 3 "$cf" | grep -q 'bootc container lint'; then
     ok "$cf 以 bootc container lint 收尾"
+    # 严格模式 + 三条豁免必须同时在场：单独 --fatal-warnings 会让已知三条挡住构建，
+    # 单独 --skip 没有门槛；少了 --fatal-warnings 就等于把未知警告的门槛悄悄关掉了
+    if tail -n 3 "$cf" | grep -q -- '--fatal-warnings --skip sysusers --skip var-tmpfiles --skip nonempty-run-tmp'; then
+      ok "$cf 的 lint 为严格模式（豁免已知三条）"
+    else
+      fail "$cf 的 lint 没开严格模式或豁免列表不全"
+    fi
   else
     fail "$cf 最后一句不是 bootc container lint"
   fi
@@ -104,7 +111,8 @@ grep -q 'GITHUB_EVENT_PATH' ci/build.sh      || fail "ci/build.sh 没有从事�
 grep -q 'base_tag=\$BASE_TAG' ci/dispatch.sh || fail "ci/dispatch.sh 没有把 base_tag 传给桌面 workflow"
 
 # 6a) tag 不许两边各自按本地日期算：跨午夜 base 与 dispatch 会算出不同日期。
-#     统一用 run-<RUN_ID> 指针，RUN_ID 在同一个 workflow run 的所有 job 里恒定。
+#     统一用 run-<RUN_ID>-<ATTEMPT> 指针：RUN_ID 在同一 workflow run 的所有 job 里恒定，
+#     不依赖本地日期（跨午夜不会错），-<ATTEMPT> 让每次重跑各有各的指针（不覆盖上一轮）。
 # 指针 tag 必须是 run-<RUN_ID>-<ATTEMPT>：重跑时 RUN_ID 不变、ATTEMPT 递增，
 # 少了 ATTEMPT 第二次重跑就会覆盖第一轮的指针，把还没拉 base 的桌面指到别的镜像上。
 grep -q 'run-\$GITHUB_RUN_ID-\${GITHUB_RUN_ATTEMPT'     ci/build-base.sh || fail "ci/build-base.sh 的指针 tag 没带 GITHUB_RUN_ATTEMPT（重跑会覆盖上一轮）"
