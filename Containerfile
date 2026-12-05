@@ -33,8 +33,13 @@ RUN if ! compgen -G "/usr/lib/modules/*/extra/nvidia*" >/dev/null; then \
 
 # 桌面环境，由 --build-arg ENVIRONMENT 指定
 # F45 的五个环境组都不带 blender/切片软件/KDE 教育软件，不需要额外清理
+# 小游戏是从 kde-apps 组带进来的（kmahjongg 麻将 / kmines 扫雷 / kpat 纸牌），删掉。
+# 三个都是顶层应用，没有别的包依赖它们；--no-autoremove 保证不会顺手动到共享库。
 RUN set -eux; \
     dnf5 -y install "$ENVIRONMENT"; \
+    gone=""; \
+    for p in kmahjongg kmines kpat; do rpm -q "$p" >/dev/null 2>&1 && gone="$gone $p"; done; \
+    if [ -n "$gone" ]; then dnf5 -y remove --no-autoremove $gone; fi; \
     dnf5 -y clean all
 
 # 装驱动镜像时，桌面组会把 nvidia-gpu-firmware 和 nouveau 的 Vulkan ICD 带回来
