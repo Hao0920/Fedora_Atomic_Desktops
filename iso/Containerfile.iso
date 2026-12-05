@@ -1,0 +1,94 @@
+# ISO 构建镜像：在你现有的桌面镜像之上叠 anaconda 和 ISO 构建件。
+# 它只用来「产 ISO」，不会被装到机器上；真正装进去的是 PAYLOAD 指的那份原始镜像
+# （image-builder 的 --bootc-installer-payload-ref 把它拷进 ISO 里的 containers-storage）。
+#
+# 之所以拆成两个镜像：anaconda + xorriso + squashfs-tools 这堆东西加起来几百 MB，
+# 装在 ISO 构建镜像里只影响 ISO，不会出现在装机结果里。
+#
+# 对应官方文档（image-builder / bootc generic-iso）：
+#   https://osbuild.org/docs/developer-guide/projects/image-builder/advanced/bootc/isos/
+ARG BASE=ghcr.io/hao0920/fedora-atomic-desktops-kde-nvidia-580:latest
+FROM ${BASE}
+
+# 装机目标镜像引用。必须与 BASE 一致，写进 kickstart 的 source / target 两个 imgref。
+# 不带 transport 前缀，bootc upgrade 之后要按这个引用追更新。
+ARG PAYLOAD=ghcr.io/hao0920/fedora-atomic-desktops-kde-nvidia-580:latest
+
+# anaconda 本体 + 它的 dracut 模块 + generic-iso 内容契约要求的工具。
+# 契约（image-builder 文档）：容器里必须有 kernel、带 dmsquash-live 的 initramfs、
+# shim/grub 的 EFI 二进制，以及 podman / mksquashfs / xorriso / implantisomd5 /
+# grub2-mkimage / python 这些可执行文件。缺一个 image-builder 就报错退出。
+# python-unversioned-command 就是补 /usr/bin/python 那个名字，缺了会卡在这里。
+RUN set -eux; \
+    dnf5 -y install \
+        anaconda \
+        anaconda-install-img-deps \
+        anaconda-dracut \
+        dracut-config-generic \
+        dracut-live \
+        dracut-network \
+        net-tools \
+        grub2-efi-x64-cdboot \
+        grub2-common \
+        grub2-pc-modules \
+        grub2-tools \
+        isomd5sum \
+        plymouth \
+        jq \
+        python-unversioned-command \
+        default-fonts-core-sans \
+        default-fonts-other-sans \
+        google-noto-sans-cjk-fonts \
+        xorrisofs \
+        squashfs-tools; \
+    dnf5 -y clean all
+
+# generic-iso 的内容契约：shim 与 grub 的 EFI 二进制要在 /boot/efi/EFI/$VENDOR
+RUN mkdir -p /boot/efi && cp -ra /usr/lib/efi/*/*/EFI /boot/efi
+
+# ISO 的 label、grub 菜单、内核参数
+RUN mkdir -p /usr/lib/image-builder/bootc
+COPY iso.yaml /usr/lib/image-builder/bootc/iso.yaml
+
+# anaconda 的默认 kickstart：唯一的实质内容是 bootc 指令。
+# source-imgref 用 containers-storage，从 ISO 内嵌的那份镜像装，装机过程不联网；
+# target-imgref 不带 transport 前缀，否则装完的机器 bootc upgrade 会找不到源。
+RUN set -eux; \
+    printf 'bootc --source-imgref containers-storage:%s --target-imgref %s\n' "$PAYLOAD" "$PAYLOAD" \
+        > /usr/share/anaconda/interactive-defaults.ks
+
+# 以下是最小号「lorax 平替」：让 anaconda 能在 live 环境里跑起来的那几步。
+# 照抄官方示例，少一步就可能出现安装器起不来的情况。
+RUN set -eux; \
+    echo "install:x:0:0:root:/root:/usr/libexec/anaconda/run-anaconda" >> /etc/passwd; \
+    echo "install::14438:0:99999:7:::" >> /etc/shadow; \
+    passwd -d root; \
+    mv /usr/share/anaconda/list-harddrives-stub /usr/bin/list-harddrives; \
+    mv /etc/yum.repos.d /etc/anaconda.repos.d; \
+    ln -s /lib/systemd/system/anaconda.target /etc/systemd/system/default.target; \
+    rm -f /usr/lib/systemd/system-generators/systemd-gpt-auto-generator; \
+    ln -s /usr/lib/systemd/system/anaconda-shell@.service /usr/lib/systemd/system/autovt@.service; \
+    mkdir -p /usr/lib/systemd/logind.conf.d; \
+    printf '[Login]\nReserveVT=2\n' > /usr/lib/systemd/logind.conf.d/anaconda-shell.conf
+
+# 把 anaconda 和 dmsquash-live 编进 initramfs：
+# 前者让 live 启动后进安装器而不是普通桌面，后者是 generic-iso 契约里要求的 live 挂载模块
+RUN set -eux; \
+    mkdir -p "$(realpath /root)"; \
+    kernel="$(kernel-install list --json pretty | jq -r '.[] | select(.has_kernel == true) | .version')"; \
+    test -n "$kernel"; \
+    DRACUT_NO_XATTR=1 dracut --force -v --zstd --reproducible --no-hostonly \
+        --add "anaconda dmsquash-live" \
+        "/usr/lib/modules/${kernel}/initramfs.img" "${kernel}"
+
+# WebUI Wayland 会用到 pipewire，以 root 跑的时候需要放开 ConditionUser
+RUN set -eux; \
+    mkdir -p /etc/systemd/user/pipewire.service.d /etc/systemd/user/pipewire.socket.d; \
+    printf '[Unit]\nConditionUser=\n' > /etc/systemd/user/pipewire.service.d/allowroot.conf; \
+    printf '[Unit]\nConditionUser=\n' > /etc/systemd/user/pipewire.socket.d/allowroot.conf
+
+# 桌面上这几条在 ISO 里没意义，装上会刷 failed
+RUN systemctl mask bootloader-update.service bootc-fetch-apply-updates.timer 2>/dev/null || true
+
+# 别让 lint 因为 live 环境的特殊性把构建拦下来；这一步只是自检提示
+RUN bootc container lint --no-truncate || true
