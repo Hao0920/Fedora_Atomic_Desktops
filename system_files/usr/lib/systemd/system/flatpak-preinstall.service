@@ -1,0 +1,21 @@
+[Unit]
+Description=Install preinstalled Flatpak applications
+Documentation=https://docs.flatpak.org/en/latest/flatpak-command-reference.html
+# 只有 preinstall.d 里真有清单才跑：四个桌面共用这一个单元，Sway 有清单，其余跳过
+ConditionPathExistsGlob=/usr/share/flatpak/preinstall.d/*.preinstall
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# 先确保 Flathub 是系统 remote，再按清单同步
+ExecStartPre=/usr/bin/flatpak remote-add --system --if-not-exists flathub /usr/share/flatpak/remotes.d/flathub.flatpakrepo
+ExecStart=/usr/bin/flatpak preinstall --system -y --noninteractive
+# 首启没网时 30 秒后重试，成功后重跑是空操作。
+# 故意不写 marker 文件：否则以后往 preinstall.d 加新条目会被永久跳过。
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
