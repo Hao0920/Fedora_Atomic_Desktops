@@ -42,6 +42,33 @@ RUN set -eux; \
     if [ -n "$gone" ]; then dnf5 -y remove --no-autoremove $gone; fi; \
     dnf5 -y clean all
 
+# 商店由 comps 组自带：KDE/Budgie 是 Discover，GNOME 是 GNOME Software，COSMIC 是 COSMIC Store。
+# 只有 Sway 组里既没有商店也没有 flatpak 命令（swaywm 只有 14 个包），补 CLI 并预置 Bazaar。
+# Bazaar 是 Flathub 客户端，本身是 Flatpak 应用，所以走 preinstall 而不是 rpm。
+RUN set -eux; \
+    if [ "$ENVIRONMENT" = "@sway-desktop-environment" ]; then \
+        dnf5 -y install flatpak; \
+        mkdir -p /usr/share/flatpak/preinstall.d; \
+        printf '%s\n' \
+            '[Flatpak Preinstall io.github.kolunmi.Bazaar]' \
+            'Branch=stable' \
+            > /usr/share/flatpak/preinstall.d/bazaar.preinstall; \
+        dnf5 -y clean all; \
+    fi
+
+# 只留 Flathub。写在 /usr 下属于镜像层，本地改不掉，随镜像更新。
+# Fedora Flatpaks 源（registry.fedoraproject.org）包少、更新慢，且与 Flathub 同名冲突。
+# 取文件用 python3 而不是 curl：base 不保证有 curl，跟下面 rime 那段保持同一种取法。
+RUN set -eux; \
+    mkdir -p /usr/share/flatpak/remotes.d; \
+    for i in 1 2 3; do \
+        python3 -c "import urllib.request as u; u.urlretrieve('https://dl.flathub.org/repo/flathub.flatpakrepo', '/usr/share/flatpak/remotes.d/flathub.flatpakrepo')" && break; \
+        sleep 5; \
+    done; \
+    test -s /usr/share/flatpak/remotes.d/flathub.flatpakrepo; \
+    rm -f /usr/share/flatpak/remotes.d/fedora*.flatpakrepo \
+          /etc/flatpak/remotes.d/fedora*.flatpakrepo
+
 # 装驱动镜像时，桌面组会把 nvidia-gpu-firmware 和 nouveau 的 Vulkan ICD 带回来
 # （它们挂在 hardware-support 组里），所以处理必须放在装桌面之后。
 # 分两种情况：
