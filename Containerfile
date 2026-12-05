@@ -125,6 +125,9 @@ RUN set -eux; \
 # 显示管理器都挂在 graphical.target 上，基底默认落在 multi-user
 RUN systemctl set-default graphical.target
 
+# Sway 首启装 Bazaar；其余桌面没有清单，ConditionPathExistsGlob 会直接跳过
+RUN systemctl enable flatpak-preinstall.service
+
 # 这个 timer 一有新镜像就自动应用并重启，不可变系统上不该由它决定时机
 RUN systemctl mask bootc-fetch-apply-updates.timer
 
