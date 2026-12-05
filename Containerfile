@@ -34,11 +34,16 @@ RUN if ! compgen -G "/usr/lib/modules/*/extra/nvidia*" >/dev/null; then \
 # 桌面环境，由 --build-arg ENVIRONMENT 指定
 # F45 的五个环境组都不带 blender/切片软件/KDE 教育软件，不需要额外清理
 # 小游戏是从 kde-apps 组带进来的（kmahjongg 麻将 / kmines 扫雷 / kpat 纸牌），删掉。
-# 三个都是顶层应用，没有别的包依赖它们；--no-autoremove 保证不会顺手动到共享库。
+# plasma-discover-packagekit 是 Discover 的 rpm 后端。PackageKit 的 unit 自带
+# ConditionPathExists=!/run/ostree-booted，而 bootc 就是 ostree 后端，这个文件一直在，
+# 所以服务永远被跳过、D-Bus 激活永远失败，Discover 一探测就弹一次 "unit failed"。
+# 这套系统里 rpm 归镜像管，Discover 只该是 Flatpak 商店，留着这个后端没有任何正面作用。
+# 都是顶层应用/插件，没有别的包依赖它们；--no-autoremove 保证不会顺手动到共享库。
+# PackageKit 本体不动：gnome-software 硬依赖它，而五个桌面共用这一份 Containerfile。
 RUN set -eux; \
     dnf5 -y install "$ENVIRONMENT"; \
     gone=""; \
-    for p in kmahjongg kmines kpat; do rpm -q "$p" >/dev/null 2>&1 && gone="$gone $p"; done; \
+    for p in kmahjongg kmines kpat plasma-discover-packagekit; do rpm -q "$p" >/dev/null 2>&1 && gone="$gone $p"; done; \
     if [ -n "$gone" ]; then dnf5 -y remove --no-autoremove $gone; fi; \
     rpm -q fedora-workstation-repositories >/dev/null 2>&1 && \
         dnf5 -y remove --no-autoremove fedora-workstation-repositories || true; \
