@@ -112,10 +112,13 @@ RUN set -eux; \
     rm -f /var/log/dnf5.log* /var/log/dnf.log* /var/log/hawkey.log*; \
     rm -rf /var/log/akmods /var/lib/dnf /var/cache/* /tmp/* /var/tmp/*
 
-# 不带 --fatal-warnings：三条 warning 里有两条清不干净，属于上游/打包层面的事实。
-#   sysusers     akmods 用户在 RPM Fusion 的 akmods 包里创建，但那个包不带 sysusers.d 条目
-#   var-tmpfiles 桌面组的上百个包各自在 /var 下建目录（/var/account、/var/cache/PackageKit…），
-#                要压下去得替每个包写 tmpfiles.d，不现实
-# 上面那一步已经清掉了能清的部分（日志、dnf 缓存、/run 残留），剩下的 warning 仍会打印在日志里。
-# 真正的 fatal（/boot 非空、多内核、/var/run 是实体目录等）照样让构建失败。
-RUN bootc container lint
+# lint 开严格模式：--fatal-warnings 让 warning 也计入失败，同时用 --skip 把三条已知的
+# 上游/打包层面事实豁免掉。这样"已知的三条不再挡路，未知的一条新 warning 直接让构建失败"。
+#   sysusers         akmods 用户在 RPM Fusion 的 akmods 包里创建，但该包不带 sysusers.d 条目
+#   var-tmpfiles     桌面组的上百个包各自在 /var 下建目录（/var/account、/var/cache/PackageKit…），
+#                    要压下去得替每个包写 tmpfiles.d，不现实
+#   nonempty-run-tmp 构建期 /run 下有包自己建的东西（/run/cups、/run/lock…）；bootc 启动时
+#                    /run 是 tmpfs，清它没有收益，之前清 /run/* 还撞过 bind mount 报 EBUSY
+# 上面那一步已清掉能清的部分（日志、dnf 缓存）。若哪天 --skip 之外冒出 warning，
+# 构建会失败并在日志里点名 —— 那时的处理是查明根因，或者带着理由把这一条加进 --skip。
+RUN bootc container lint --fatal-warnings --skip sysusers --skip var-tmpfiles --skip nonempty-run-tmp
