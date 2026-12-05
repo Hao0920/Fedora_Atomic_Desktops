@@ -40,11 +40,13 @@ RUN set -eux; \
     gone=""; \
     for p in kmahjongg kmines kpat; do rpm -q "$p" >/dev/null 2>&1 && gone="$gone $p"; done; \
     if [ -n "$gone" ]; then dnf5 -y remove --no-autoremove $gone; fi; \
+    rpm -q fedora-workstation-repositories >/dev/null 2>&1 && \
+        dnf5 -y remove --no-autoremove fedora-workstation-repositories || true; \
     dnf5 -y clean all
 
 # 商店由 comps 组自带：KDE/Budgie 是 Discover，GNOME 是 GNOME Software，COSMIC 是 COSMIC Store。
 # 只有 Sway 组里既没有商店也没有 flatpak 命令（swaywm 只有 14 个包），补 CLI 并预置 Bazaar。
-# Bazaar 是 Flathub 客户端，本身是 Flatpak 应用，所以走 preinstall 而不是 rpm。
+# Bazaar 是 Flathub 客户端，本身就是 Flatpak 应用，所以走 preinstall 而不是 rpm。
 RUN set -eux; \
     if [ "$ENVIRONMENT" = "@sway-desktop-environment" ]; then \
         dnf5 -y install flatpak; \
